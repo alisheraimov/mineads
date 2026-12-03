@@ -15,6 +15,15 @@ class Server extends Model
 
     protected $hidden = ['setup_token_hash'];
 
+    protected static function booted(): void
+    {
+        static::saved(function (self $server): void {
+            if ($server->review_status === 'approved' && $server->activated_at) {
+                PublisherAccount::whereKey($server->publisher_account_id)->whereNull('tier_entered_at')->update(['tier_entered_at' => now()]);
+            }
+        });
+    }
+
     public function latestHeartbeat(): HasOne
     {
         return $this->hasOne(ServerHeartbeat::class)->latestOfMany('received_at');

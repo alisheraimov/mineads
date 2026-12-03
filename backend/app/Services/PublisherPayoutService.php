@@ -54,7 +54,7 @@ class PublisherPayoutService
             $user = User::withTrashed()->lockForUpdate()->find($userId);
             $publisher = PublisherAccount::query()->lockForUpdate()->find($publisherId);
 
-            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active') {
+            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->review_hold_at || $publisher->serving_paused_at) {
                 return ['settled_entries' => 0, 'created_payouts' => 0];
             }
 

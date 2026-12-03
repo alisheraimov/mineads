@@ -14,3 +14,7 @@ Use the Finance → Payouts toolbar as the reference for future admin list filte
 - Payout date ranges use payout creation date in UTC. Do not offer a Created/Paid date-field selector on the payouts list.
 
 Keep status tabs and their compact selected-status total below the toolbar, followed by the table. Avoid restoring separate status summary cards or explanatory paragraphs above the payouts table; put supporting explanations in tooltips or details.
+
+## Project phase
+
+The project was renamed from MineAds to VoxelAds. It has not launched and is still in development. Assume a fresh database when designing features; do not add legacy-entity migration or compatibility scope unless explicitly requested.

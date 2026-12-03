@@ -10,7 +10,7 @@ export type ServerEvent = { id: number; actor_name: string; action: string; crea
 export type AdminServerDetail = AdminServer & { version: string; can_manage: boolean; can_view_money: boolean; can_view_publisher: boolean; history: ServerEvent[] };
 export type ServerListResult = { data: AdminServer[]; meta: PageMeta; counts: Record<string, number>; can_view_publisher: boolean };
 export type PublisherRow = PublisherIdentity & { servers_count: number; active_servers_count: number; last_heartbeat_at: string | null; earnings_micros?: number };
-export type PublisherListResult = { data: PublisherRow[]; meta: PageMeta; can_view_money: boolean; can_view_publisher: boolean };
+export type PublisherListResult = { can_manage_trust:boolean; data: PublisherRow[]; meta: PageMeta; can_view_money: boolean; can_view_publisher: boolean };
 export type ServerActivity = {
  metrics: { valid: number; invalid: number; pending: number; invalid_rate: number | null; earnings_micros?: number };
  points: { date: string; valid: number; invalid: number; players: number | null; minimum: number | null; maximum: number | null; earnings_micros?: number }[];

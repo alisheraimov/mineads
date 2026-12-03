@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Publisher;
 
 use App\Http\Controllers\Controller;
 use App\Models\ValidatedImpression;
+use App\Services\PublisherAllowanceService;
 use App\Services\PublisherBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -56,6 +57,7 @@ class DashboardController extends Controller
 
         return response()->json(['data' => [
             'account' => [...$publisher->only(['id', 'status']), 'name' => $request->user()->name],
+            'trust' => app(PublisherAllowanceService::class)->summary($publisher),
             'server_count' => $publisher->servers()->count(),
             'period' => [
                 'today_start' => $today->toISOString(),

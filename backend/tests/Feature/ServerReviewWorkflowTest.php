@@ -91,14 +91,14 @@ class ServerReviewWorkflowTest extends TestCase
         $creative = AdCreative::factory()->create(['campaign_id' => $campaign->id, 'status' => 'approved']);
         $delivery = AdDelivery::factory()->create(['server_id' => $s->id, 'campaign_id' => $campaign->id, 'creative_id' => $creative->id, 'requested_at' => now()->subMinutes(2), 'expires_at' => now()->addMinutes(3), 'decision' => 'served', 'cpm_micros' => 2000000]);
         ServerHeartbeat::factory()->create(['server_id' => $s->id, 'received_at' => now()->subMinute(), 'online_players' => 30]);
-        $old = RawImpressionEvent::factory()->create(['server_id' => $s->id, 'ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'displayed_at' => now()->subMinute(), 'received_at' => now(), 'validation_status' => 'pending']);
-        $late = RawImpressionEvent::factory()->create(['server_id' => $s->id, 'ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'displayed_at' => now(), 'received_at' => now(), 'validation_status' => 'pending']);
+        $old = RawImpressionEvent::factory()->withReservation()->create(['server_id' => $s->id, 'ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'displayed_at' => now()->subMinute(), 'received_at' => now(), 'validation_status' => 'pending']);
+        $late = RawImpressionEvent::factory()->withReservation()->create(['server_id' => $s->id, 'ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'displayed_at' => now(), 'received_at' => now(), 'validation_status' => 'pending']);
         $s->delete();
         app(ServerReviewService::class)->record($s, null, 'deleted');
         app(ImpressionValidationService::class)->validate($old->id);
         app(ImpressionValidationService::class)->validate($late->id);
         $this->assertDatabaseHas('raw_impression_events', ['id' => $old->id, 'validation_status' => 'valid']);
         $this->assertDatabaseHas('validated_impressions', ['raw_impression_event_id' => $old->id, 'publisher_earning_micros' => 1400]);
-        $this->assertDatabaseHas('raw_impression_events',['id' => $late->id, 'validation_status' => 'invalid', 'invalid_reason' => 'server_withdrawn_before_display', 'risk_score' => 0]);
+        $this->assertDatabaseHas('raw_impression_events', ['id' => $late->id, 'validation_status' => 'invalid', 'invalid_reason' => 'server_withdrawn_before_display', 'risk_score' => 0]);
     }
 }

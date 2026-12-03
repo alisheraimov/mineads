@@ -13,6 +13,18 @@ class PublisherAccount extends Model
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::creating(function (self $publisher): void {
+            $publisher->publisher_trust_tier_id ??= PublisherTrustTier::where('is_default', true)->where('is_active', true)->value('id');
+        });
+    }
+
+    protected function casts(): array
+    {
+        return ['tier_entered_at' => 'datetime', 'serving_paused_at' => 'datetime', 'review_hold_at' => 'datetime', 'pause_evidence' => 'array', 'automatic_promotion' => 'boolean', 'outstanding_charge_micros' => 'integer', 'trust_version' => 'integer'];
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

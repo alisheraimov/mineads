@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\PublisherAccount;
+use App\Models\Server;
 use App\Models\ServerReviewEvent;
 use App\Models\User;
 use App\Services\AdminServerService;
@@ -122,6 +124,8 @@ class ServerController extends Controller
             $actor->unsetRelation('roles');
             $actor->unsetRelation('permissions');
             abort_unless($actor->status === 'active' && $actor->email_verified_at && $actor->adminCan('admin.servers.manage'), 403, 'Your access changed.');
+            $publisherId = Server::withTrashed()->whereKey($id)->value('publisher_account_id');
+            PublisherAccount::whereKey($publisherId)->lockForUpdate()->firstOrFail();
             $server = $this->service->query()->lockForUpdate()->findOrFail($id);
             abort_if($server->trashed() || $this->service->basic($server)['has_deleted_parent'], 409, 'This server or publisher was deleted. It is read-only.');
             abort_unless(hash_equals($this->review->version($server), $input['version']), 409, 'This server changed. Refresh before deciding.');

@@ -1,32 +1,42 @@
 openapi: 3.1.0
 info:
   title: VoxelAds API
-  version: 0.1.0
+  version: 0.2.0
   description: >
-    API contract for the VoxelAds backend. This initial specification documents
-    the Plugin API used by Minecraft servers plus a basic health endpoint.
+    API contract for the VoxelAds backend, covering plugin delivery and reporting,
+    advertiser and publisher dashboards, publisher trust administration, and
+    payout review eligibility.
     All monetary amounts use integer USD micros (1 USD = 1,000,000 micros).
 servers:
   - url: http://localhost:8000/api
     description: Local Docker Compose backend
 tags:
   - name: Health
+    description: Service availability.
   - name: Advertiser Portal
+    description: Advertiser dashboard aggregates.
   - name: Plugin API
+    description: Minecraft server activation, delivery authorization and impression reporting.
+  - name: Publisher Portal
+    description: Publisher dashboard, earnings and shared delivery allowances.
+  - name: Publisher Trust
+    description: Admin-managed publisher tiers, assignment and traffic review.
+  - name: Admin Finance
+    description: Publisher payout inspection and payment eligibility.
 paths:
   /c/{token}:
     servers:
       - url: http://localhost:8000
     get:
-      tags: [Plugin API]
+      tags:
+        - Plugin API
       summary: Record a delivery-level link open and redirect
-      description: >
-        Public URL supplied as message.click_url. Valid for 30 days after serving,
-        independently of the impression token. Redirects to the destination saved
-        when the ad was served. GET records raw opens; recognized automation and
-        repeat delivery/hashed IP-and-browser combinations are excluded from unique
-        clicks. No billing changes occur. HEAD redirects without recording an open.
-        Rate limited to 120 requests per minute per visitor IP.
+      description: >-
+        Public URL supplied as message.click_url. Valid for 30 days after serving, independently of
+        the impression token. Redirects to the destination saved when the ad was served. GET records
+        raw opens; recognized automation and repeat delivery/hashed IP-and-browser combinations are
+        excluded from unique clicks. No billing changes occur. HEAD redirects without recording an
+        open. Rate limited to 120 requests per minute per visitor IP.
       operationId: followAdClick
       parameters:
         - name: token
@@ -36,7 +46,9 @@ paths:
             type: string
       responses:
         "302":
-          description: Redirect to the saved advertiser destination, with no-store caching and no-referrer policy.
+          description: >-
+            Redirect to the saved advertiser destination, with no-store caching and no-referrer
+            policy.
           headers:
             Location:
               schema:
@@ -48,9 +60,11 @@ paths:
           description: Tracking link has expired.
         "429":
           description: Rate limit exceeded.
+      security: []
   /health:
     get:
-      tags: [Health]
+      tags:
+        - Health
       summary: Check API health
       operationId: getHealth
       responses:
@@ -60,6 +74,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+      security: []
   /advertiser/dashboard:
     get:
       tags: [Advertiser Portal]
@@ -94,11 +109,14 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
   /plugin/v1/activate:
     post:
-      tags: [Plugin API]
+      tags:
+        - Plugin API
       summary: Activate a Minecraft server plugin
-      description: >
-        Request sent once when a publisher connects a Minecraft server to VoxelAds.
-        Exchanges a dashboard setup token for a long-lived server API token.
+      description: >-
+        Request sent once when a publisher connects a Minecraft server to VoxelAds. Exchanges a
+        dashboard setup token for a long-lived server API token. Plugin ingress is limited to 120
+        requests per minute across plugin endpoints, keyed by bearer token or IP when no token is
+        supplied.
       operationId: activatePluginServer
       requestBody:
         required: true
@@ -115,13 +133,19 @@ paths:
                 $ref: "#/components/schemas/ActivateResponse"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      security: []
   /plugin/v1/heartbeat:
     post:
-      tags: [Plugin API]
+      tags:
+        - Plugin API
       summary: Record server heartbeat
-      description: >
-        Periodic request sent by the plugin with server health and runtime metadata.
-        Used for dashboard status, diagnostics, remote config, and validation signals.
+      description: >-
+        Periodic request sent by the plugin with server health and runtime metadata. Used for
+        dashboard status, diagnostics, remote config, and validation signals. Plugin ingress is
+        limited to 120 requests per minute across plugin endpoints, keyed by bearer token or IP when
+        no token is supplied.
       operationId: recordPluginHeartbeat
       security:
         - ServerBearerAuth: []
@@ -142,16 +166,24 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /plugin/v1/ads/request:
     post:
-      tags: [Plugin API]
+      tags:
+        - Plugin API
       summary: Request ads for audience buckets
-      description: >
-        Request sent before the plugin displays a chat ad. The plugin groups
-        eligible online players by country/language and asks VoxelAds for one ad
-        decision per audience bucket. VoxelAds only serves campaigns that match
-        targeting and have enough advertiser balance plus remaining campaign
-        budget for the requested audience.
+      description: >-
+        Request sent before the plugin displays a chat ad. The plugin groups eligible online players
+        by country/language and asks VoxelAds for one ad decision per audience bucket. VoxelAds only
+        serves campaigns that match targeting and have enough advertiser balance plus remaining
+        campaign budget for the requested audience. Serving also atomically reserves publisher-wide
+        impression capacity and the maximum gross advertiser charge. UTC hourly/day limits are shared
+        across servers. Today's billed charges plus outstanding reservations from every day must fit
+        the financial limit. Repeated requests are not deduplicated; unused reservations expire after
+        five minutes. Allowance exhaustion returns a no_fill decision, not HTTP 429. Plugin ingress is
+        limited to 120 requests per minute across plugin endpoints, keyed by bearer token or IP when
+        no token is supplied.
       operationId: requestPluginAds
       security:
         - ServerBearerAuth: []
@@ -172,16 +204,23 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /plugin/v1/impressions:
     post:
-      tags: [Plugin API]
+      tags:
+        - Plugin API
       summary: Report displayed ad impressions
-      description: >
-        Request sent after the plugin displays a served ad to one or more
-        players. VoxelAds validates the delivery token, records raw impressions,
-        and queues each new raw impression for validation. Only valid impressions
-        become billable and create advertiser spend / publisher earning ledger
-        entries.
+      description: >-
+        Reports must arrive within the delivery's five-minute deadline and fit its reserved
+        unique-player count. Player hashes are deduplicated within the batch and across earlier
+        reports for the same delivery. An over-capacity batch is rejected in full with HTTP 422 and
+        may contribute to an abuse pause. Accepted reports consume impression allowance even if
+        subsequently invalid. Paused, held or inactive publishers can still report existing authorized
+        deliveries before expiry; these reports are stored as held without billing. Accepted
+        pending/held reports retain financial reservations after delivery expiry. Only validated,
+        permitted impressions become billable. Plugin ingress is limited to 120 requests per minute
+        across plugin endpoints, keyed by bearer token or IP when no token is supplied.
       operationId: reportPluginImpressions
       security:
         - ServerBearerAuth: []
@@ -193,7 +232,7 @@ paths:
               $ref: "#/components/schemas/ImpressionReportRequest"
       responses:
         "200":
-          description: Impression report accepted for validation
+          description: Report accepted as queued or held; retries may return zero new impressions.
           content:
             application/json:
               schema:
@@ -207,7 +246,369 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "422":
+          description: >-
+            Invalid request, nonexistent delivery ID, invalid/expired token, missing/expired
+            reservation, or too many unique players for the reservation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                overCapacity:
+                  value:
+                    message: Reported players exceed this delivery reservation.
+                expiredReservation:
+                  value:
+                    message: Impression reservation has expired.
+                invalidToken:
+                  value:
+                    message: Invalid impression token.
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /publisher/dashboard:
+    get:
+      tags:
+        - Publisher Portal
+      summary: Get publisher dashboard and current allowances
+      description: >-
+        Requires an active authenticated publisher. Returns earnings, activity and publisher-wide UTC
+        usage windows. Outstanding financial reservations survive midnight. The dashboard remains
+        accessible during a review pause; available payout is zero while held.
+      operationId: getPublisherDashboard
+      security:
+        - SanctumBearerAuth: []
+      responses:
+        "200":
+          description: Publisher dashboard including trust and allowances.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublisherDashboardResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Publisher account is not set up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /admin/publisher-trust-tiers:
+    get:
+      tags:
+        - Publisher Trust
+      summary: List publisher trust tiers
+      description: >-
+        Requires an active, verified admin with admin.rate-tiers.manage OR admin.servers.manage.
+        Includes retired tiers, ordered by position. These tiers are separate from geographic
+        advertising price tiers.
+      operationId: listPublisherTrustTiers
+      security:
+        - SanctumBearerAuth: []
+      responses:
+        "200":
+          description: Tier definitions and edit permission.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublisherTrustTierListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags:
+        - Publisher Trust
+      summary: Create a publisher trust tier
+      description: >-
+        Requires admin.rate-tiers.manage. Every field is required except version. A default must be
+        active; selecting a new default atomically clears the previous default. Creates an audit
+        event.
+      operationId: createPublisherTrustTier
+      security:
+        - SanctumBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublisherTrustTierCreateRequest"
+      responses:
+        "201":
+          description: Tier created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublisherTrustTierResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
           $ref: "#/components/responses/ValidationError"
+  /admin/publisher-trust-tiers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Publisher trust tier ID.
+        schema:
+          type: integer
+          minimum: 1
+          format: int64
+    put:
+      tags:
+        - Publisher Trust
+      summary: Replace publisher trust tier settings
+      description: >-
+        Requires admin.rate-tiers.manage and the current version. All editable fields are required.
+        Existing usage is not reset; existing reservations remain honored. Assigned tiers cannot be
+        retired. To replace the default, set is_default on another active tier first. Updates an audit
+        event and increments the tier version.
+      operationId: updatePublisherTrustTier
+      security:
+        - SanctumBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublisherTrustTierUpdateRequest"
+      responses:
+        "200":
+          description: Updated tier.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublisherTrustTierResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /admin/publishers:
+    get:
+      tags:
+        - Publisher Trust
+      summary: List publisher accounts
+      description: >-
+        Requires an active, verified admin with admin.servers.view. Row IDs are owning user IDs.
+        Earnings are omitted unless the admin can view finance. can_manage_trust controls access to
+        review actions.
+      operationId: listAdminPublishers
+      security:
+        - SanctumBearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 255
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - active
+              - suspended
+              - deleted
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            enum:
+              - 10
+              - 25
+              - 50
+            default: 10
+      responses:
+        "200":
+          description: Publisher page with trust-management permission.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPublisherListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /admin/publishers/{id}/trust:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Owning USER ID, not publisher_accounts.id.
+        schema:
+          type: integer
+          minimum: 1
+          format: int64
+    get:
+      tags:
+        - Publisher Trust
+      summary: Get publisher trust and review state
+      description: >-
+        Requires an active, verified admin with admin.servers.manage. Financial usage is omitted
+        without admin.finance.view. Includes current trust_version for subsequent actions.
+      operationId: getAdminPublisherTrust
+      security:
+        - SanctumBearerAuth: []
+      responses:
+        "200":
+          description: Trust state, evidence, and permitted allowance details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPublisherTrustResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags:
+        - Publisher Trust
+      summary: Assign a tier or moderate publisher traffic
+      description: >-
+        Requires admin.servers.manage, current trust_version and an audit reason. Serving resume,
+        account reactivation, review clearance and rejection are separate actions. Rejection is
+        processed asynchronously by maintenance and does not reverse historical charges. clear returns
+        held reports to validation; it does not automatically mark them valid or resume serving.
+      operationId: updateAdminPublisherTrust
+      security:
+        - SanctumBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublisherTrustActionRequest"
+      responses:
+        "200":
+          description: Current publisher trust state after the action; batch rejection may still be pending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPublisherTrustResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+          description: >-
+            Stale trust version, deleted publisher, resume on an inactive publisher, or rejection
+            without a review/suspension.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /admin/finance/payouts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Payout ID.
+        schema:
+          type: integer
+          minimum: 1
+          format: int64
+    get:
+      tags:
+        - Admin Finance
+      summary: Inspect a publisher payout
+      description: >-
+        Requires an active, verified admin with admin.finance.view. publisher_review_held explains why
+        an otherwise active publisher cannot be paid; can_manage is false during either a review hold
+        or serving pause.
+      operationId: getAdminPayout
+      security:
+        - SanctumBearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000000
+      responses:
+        "200":
+          description: Payout, hold state, balances, history and permissions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinancePayoutDetailResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /admin/finance/payouts/{id}/actions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Payout ID.
+        schema:
+          type: integer
+          minimum: 1
+          format: int64
+    post:
+      tags:
+        - Admin Finance
+      summary: Record or retry a payout outcome
+      description: >-
+        Requires admin.finance.view AND admin.finance.manage and the current payout version. retry
+        requires a failed payout; paid, failed and cancelled require pending. All actions are blocked
+        while the publisher is paused, held, suspended or deleted. External payment is performed
+        outside VoxelAds. Limited to 30 requests per minute.
+      operationId: recordAdminPayoutOutcome
+      security:
+        - SanctumBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancePayoutActionRequest"
+      responses:
+        "200":
+          description: Recorded outcome or renewed reservation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FinancePayoutActionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+          description: >-
+            Stale version, invalid payout state, insufficient released funds, amount below the payout
+            minimum, or publisher not eligible because of a hold, pause, suspension or deletion.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 components:
   securitySchemes:
     SanctumBearerAuth:
@@ -220,7 +621,7 @@ components:
       description: Server API token returned by `/plugin/v1/activate`.
   responses:
     Unauthenticated:
-      description: Missing or invalid server bearer token
+      description: Missing or invalid bearer token for the requested API
       content:
         application/json:
           schema:
@@ -229,6 +630,42 @@ components:
             message: Unauthenticated.
     ValidationError:
       description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: >-
+        Authenticated account is inactive, unverified, has the wrong role, or lacks the required
+        permission.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Requested resource was not found or is unavailable to this account.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: >-
+        Stale version or an action inconsistent with current account/resource state. Refresh before
+        retrying.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    RateLimited:
+      description: >-
+        Request throttle exceeded. Plugin calls share a 120/minute bucket keyed by bearer token, or
+        visitor IP when no token is supplied. Payout actions have their separate 30/minute throttle.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying, when returned.
+          schema:
+            type: integer
+            minimum: 0
       content:
         application/json:
           schema:
@@ -244,15 +681,25 @@ components:
           example: ok
     AdvertiserDashboardResponse:
       type: object
-      required: [data]
+      required:
+        - data
       properties:
         data:
           type: object
-          required: [account, period, metrics, spend_chart, running_campaigns, generated_at]
+          required:
+            - account
+            - period
+            - metrics
+            - spend_chart
+            - running_campaigns
+            - generated_at
           properties:
             account:
               type: object
-              required: [id, name, status]
+              required:
+                - id
+                - name
+                - status
               properties:
                 id:
                   type: integer
@@ -266,7 +713,10 @@ components:
                   example: active
             period:
               type: object
-              required: [today_start, month_start, month_end]
+              required:
+                - today_start
+                - month_start
+                - month_end
               properties:
                 today_start:
                   type: string
@@ -314,14 +764,21 @@ components:
                   type: integer
                 clicks_month:
                   type: integer
-                  description: Unique delivery/visitor link opens received this month in UTC; approximate visitors, not verified players.
+                  description: >-
+                    Unique delivery/visitor link opens received this month in UTC; approximate visitors,
+                    not verified players.
                 raw_clicks_month:
                   type: integer
-                  description: All accepted GET link opens this month, including duplicates and recognized automation.
+                  description: >-
+                    All accepted GET link opens this month, including duplicates and recognized
+                    automation.
                 ctr_month:
-                  type: number
-                  nullable: true
-                  description: Unique clicks divided by validated impressions this month, multiplied by 100, rounded to two decimal places. Null without validated impressions.
+                  type:
+                    - number
+                    - "null"
+                  description: >-
+                    Unique clicks divided by validated impressions this month, multiplied by 100,
+                    rounded to two decimal places. Null without validated impressions.
                 effective_cpm_micros:
                   type: integer
                   format: int64
@@ -329,7 +786,10 @@ components:
               type: array
               items:
                 type: object
-                required: [date, label, spend_micros]
+                required:
+                  - date
+                  - label
+                  - spend_micros
                 properties:
                   date:
                     type: string
@@ -344,7 +804,13 @@ components:
               type: array
               items:
                 type: object
-                required: [id, name, status, daily_budget_micros, spend_micros, impressions]
+                required:
+                  - id
+                  - name
+                  - status
+                  - daily_budget_micros
+                  - spend_micros
+                  - impressions
                 properties:
                   id:
                     type: integer
@@ -354,9 +820,10 @@ components:
                   status:
                     type: string
                   daily_budget_micros:
-                    type: integer
+                    type:
+                      - integer
+                      - "null"
                     format: int64
-                    nullable: true
                   spend_micros:
                     type: integer
                     format: int64
@@ -367,11 +834,19 @@ components:
               format: date-time
     ErrorResponse:
       type: object
-      required: [message]
+      required:
+        - message
       properties:
         message:
           type: string
           description: Human-readable error summary.
+        errors:
+          type: object
+          description: Field validation messages when present. Business-rule/token errors may contain only message.
+          additionalProperties:
+            type: array
+            items:
+              type: string
     ActivateRequest:
       type: object
       description: Request payload for activating a pending server using a dashboard-generated setup token.
@@ -402,19 +877,22 @@ components:
       description: Optional server runtime metadata sent by the plugin on a regular interval.
       properties:
         plugin_version:
-          type: string
+          type:
+            - string
+            - "null"
           description: Version of the installed VoxelAds Minecraft plugin.
-          nullable: true
           example: 0.1.0
         minecraft_version:
-          type: string
+          type:
+            - string
+            - "null"
           description: Minecraft server version reported by the plugin.
-          nullable: true
           example: 1.21.1
         platform:
-          type: string
+          type:
+            - string
+            - "null"
           description: Server platform or implementation, such as Paper, Spigot, or Folia.
-          nullable: true
           example: paper
         online_players:
           type: integer
@@ -422,17 +900,19 @@ components:
           minimum: 0
           example: 84
         max_players:
-          type: integer
+          type:
+            - integer
+            - "null"
           description: Configured maximum player capacity for the server, if available.
           minimum: 0
-          nullable: true
           example: 200
         tps:
-          type: number
+          type:
+            - number
+            - "null"
           description: Current server ticks per second, used as a health signal.
           minimum: 0
           maximum: 20
-          nullable: true
           example: 19.8
     HeartbeatResponse:
       type: object
@@ -498,17 +978,24 @@ components:
     AdRequest:
       type: object
       description: Request payload asking VoxelAds for ad decisions for one or more audience buckets.
-      required: [placement, audiences]
+      required:
+        - placement
+        - audiences
       properties:
         placement:
           type: string
           description: Ad placement type being requested. The MVP currently supports chat only.
-          enum: [chat]
+          enum:
+            - chat
         request_id:
-          type: string
-          description: Optional plugin-generated request identifier for debugging/idempotency in future versions.
-          nullable: true
+          type:
+            - string
+            - "null"
+          description: >-
+            Optional accepted identifier; currently not used for request deduplication. Retrying can
+            create another delivery reservation until the unused original expires.
           example: req_01J
+          maxLength: 128
         audiences:
           type: array
           description: Audience buckets grouped by coarse targeting attributes such as country and language.
@@ -519,33 +1006,43 @@ components:
     AudienceBucket:
       type: object
       description: Group of players sharing coarse targeting attributes for a single ad decision.
-      required: [audience_id, eligible_player_count]
+      required:
+        - audience_id
+        - eligible_player_count
       properties:
         audience_id:
           type: string
           description: Plugin-generated identifier used to map each response decision back to this audience bucket.
           example: aud_us_en
+          maxLength: 128
         country:
-          type: string
+          type:
+            - string
+            - "null"
           description: ISO 3166-1 alpha-2 country code for the bucket, derived without storing raw IP addresses.
-          nullable: true
           minLength: 2
           maxLength: 2
           example: US
         language:
-          type: string
+          type:
+            - string
+            - "null"
           description: Language or locale bucket for the audience, usually based on Minecraft client locale.
-          nullable: true
           maxLength: 16
           example: en
         eligible_player_count:
           type: integer
-          description: Number of players eligible to receive an ad in this bucket after plugin-side caps/filtering.
+          description: >-
+            Player impressions to authorize and reserve. The whole audience must fit hourly, daily and
+            financial publisher allowances; no partial audience is served.
           minimum: 0
           example: 42
+          maximum: 100000
         players:
           type: array
-          description: Optional anonymous player list for server-side frequency capping and validation. May be omitted for MVP simplicity.
+          description: >-
+            Optional anonymous player list for server-side frequency capping and validation. May be
+            omitted for MVP simplicity.
           maxItems: 250
           items:
             $ref: "#/components/schemas/AudiencePlayer"
@@ -617,7 +1114,11 @@ components:
           $ref: "#/components/schemas/AdTracking"
     NoFillDecision:
       type: object
-      required: [audience_id, decision, retry_after_seconds]
+      required:
+        - audience_id
+        - decision
+        - retry_after_seconds
+        - reason
       properties:
         audience_id:
           type: string
@@ -626,42 +1127,65 @@ components:
         decision:
           type: string
           description: Indicates that no eligible ad is available for this audience bucket.
-          enum: [no_fill]
+          enum:
+            - no_fill
         retry_after_seconds:
           type: integer
-          description: Suggested delay before asking for another ad for this bucket.
+          description: >-
+            Suggested retry delay (currently 120 seconds). Capacity is not guaranteed to be available
+            then.
           example: 120
+        reason:
+          type: string
+          enum:
+            - no_eligible_campaign
+            - publisher_allowance_exhausted
+          description: >-
+            Normal exhaustion returns HTTP 200 with no_fill, not an abuse suspension or HTTP 429.
+            no_eligible_campaign also covers delivery-disabled servers/publishers.
     AdMessage:
       type: object
-      required: [plain]
+      required:
+        - plain
       properties:
         plain:
           type: string
           description: Plain chat message text to display. The plugin may format this for Minecraft chat.
           example: "[Sponsored] Join ExampleMC for weekly events."
         click_url:
-          type: string
-          description: Optional VoxelAds tracking redirect URL. Use this exact URL as the chat click action; it records a link open and redirects to the saved advertiser destination.
-          nullable: true
+          type:
+            - string
+            - "null"
+          description: >-
+            Optional VoxelAds tracking redirect URL. Use this exact URL as the chat click action; it
+            records a link open and redirects to the saved advertiser destination.
           format: uri
     AdTracking:
       type: object
-      required: [impression_token, expires_at]
+      required:
+        - impression_token
+        - expires_at
       properties:
         impression_token:
           type: string
           description: Short-lived token proving the impression report belongs to this ad delivery.
           example: imp_example
         click_expires_at:
-          type: string
+          type:
+            - string
+            - "null"
           format: date-time
-          nullable: true
-          description: Expiry of the optional click URL, 30 days after serving. Independent of impression token expiry.
+          description: >-
+            Expiry of the optional click URL, 30 days after serving. Independent of impression token
+            expiry.
         expires_at:
-          type: string
-          description: Timestamp after which the impression token should no longer be accepted.
+          type:
+            - string
+            - "null"
+          description: >-
+            Five minutes after delivery authorization. Reports must arrive before this deadline. Expiry
+            releases only unreported allowance; accepted pending/held reports retain financial backing.
           format: date-time
-          nullable: true
     ImpressionReportRequest:
       type: object
       description: Request payload reporting which players were shown a previously served ad.
@@ -688,20 +1212,27 @@ components:
     ImpressionPlayer:
       type: object
       description: Anonymous player identity for one player who saw the ad.
-      required: [player_hash]
+      required:
+        - player_hash
       properties:
         player_session_id:
-          type: string
+          type:
+            - string
+            - "null"
           description: Optional plugin-generated session identifier previously sent in the ad request.
-          nullable: true
           example: ps_01J
         player_hash:
           type: string
-          description: Stable hashed player identifier for the player who saw the ad. Do not send raw Minecraft UUIDs.
+          description: >-
+            Stable hashed player identifier for the player who saw the ad. Do not send raw Minecraft
+            UUIDs.
           example: 9f86d081884c7d659a2feaa0c55ad015
     ImpressionReportResponse:
       type: object
-      required: [accepted, duplicates, status]
+      required:
+        - accepted
+        - duplicates
+        - status
       properties:
         accepted:
           type: integer
@@ -709,9 +1240,878 @@ components:
           example: 63
         duplicates:
           type: integer
-          description: Number of player impressions ignored because they were already reported for this delivery.
+          description: >-
+            Players ignored because they were repeated within this batch or already reported for this
+            delivery.
           example: 0
         status:
           type: string
-          description: Processing status for the report. `queued` means newly accepted impressions were queued for validation.
+          enum:
+            - queued
+            - held
+          description: >-
+            queued permits asynchronous validation; held stores reports for review without billing. A
+            serving resume does not clear the review hold.
           example: queued
+    PublisherTrustTierFields:
+      type: object
+      required:
+        - name
+        - position
+        - is_default
+        - is_active
+        - hourly_impressions
+        - daily_impressions
+        - daily_charge_micros
+        - minimum_days
+        - minimum_valid_impressions
+        - maximum_invalid_percent
+      properties:
+        name:
+          type: string
+          description: Unique tier name.
+          maxLength: 80
+        position:
+          type: integer
+          minimum: 0
+          description: Unique order. Promotion selects the next active tier with a higher position.
+          maximum: 1000000
+        is_default:
+          type: boolean
+          description: Exactly one active default tier. Selecting another default clears the previous default.
+        is_active:
+          type: boolean
+          description: Assigned tiers cannot be retired. There is no tier-delete endpoint.
+        hourly_impressions:
+          type: integer
+          minimum: 1
+          description: Shared publisher allowance per UTC calendar hour.
+          maximum: 100000000
+        daily_impressions:
+          type: integer
+          minimum: 1
+          description: Shared publisher allowance per UTC calendar day; must be at least hourly_impressions.
+          maximum: 1000000000
+        daily_charge_micros:
+          type: integer
+          minimum: 1
+          description: >-
+            Daily gross advertiser-charge ceiling. Admission checks charges billed today plus all
+            outstanding reservations, including those from previous days, plus the proposed reservation.
+          format: int64
+          maximum: 1000000000000
+        minimum_days:
+          type: integer
+          minimum: 0
+          description: Minimum days in the current tier before promotion INTO this tier.
+          maximum: 3650
+        minimum_valid_impressions:
+          type: integer
+          minimum: 0
+          description: >-
+            Minimum valid impressions received during the current tier before promotion INTO this tier.
+            Activity is still required when this value is zero.
+          maximum: 1000000000
+        maximum_invalid_percent:
+          type: number
+          minimum: 0.01
+          maximum: 100
+          description: >-
+            Promotion requires a suspicious-invalid percentage strictly below this value. Operational
+            failures are excluded from both numerator and denominator.
+    PublisherTrustTier:
+      allOf:
+        - $ref: "#/components/schemas/PublisherTrustTierFields"
+        - type: object
+          required:
+            - id
+            - version
+            - created_at
+            - updated_at
+          properties:
+            id:
+              type: integer
+              minimum: 1
+              format: int64
+            version:
+              type: integer
+              minimum: 1
+              description: Optimistic concurrency version.
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    PublisherTrustTierCreateRequest:
+      allOf:
+        - $ref: "#/components/schemas/PublisherTrustTierFields"
+        - type: object
+          required:
+            - reason
+          properties:
+            reason:
+              type: string
+              description: Required audit reason.
+              maxLength: 2000
+            version:
+              type:
+                - integer
+                - "null"
+              minimum: 1
+              description: Optional on create; the server initializes the new tier version.
+    PublisherTrustTierUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/PublisherTrustTierFields"
+        - type: object
+          required:
+            - reason
+            - version
+          properties:
+            reason:
+              type: string
+              description: Required audit reason.
+              maxLength: 2000
+            version:
+              type: integer
+              minimum: 1
+              description: Version returned by the most recent tier read.
+    PublisherTrustTierResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/PublisherTrustTier"
+    PublisherTrustTierListResponse:
+      type: object
+      required:
+        - data
+        - can_manage
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublisherTrustTier"
+        can_manage:
+          type: boolean
+          description: >-
+            Whether this admin has admin.rate-tiers.manage. Readers with admin.servers.manage may list
+            tiers but cannot edit them.
+    PublisherUsageWindow:
+      type: object
+      required:
+        - limit
+        - reserved
+        - used
+        - remaining
+        - resets_at
+      properties:
+        limit:
+          type: integer
+          minimum: 0
+        reserved:
+          type: integer
+          minimum: 0
+          description: Authorized player impressions not yet reported and not yet expired.
+        used:
+          type: integer
+          minimum: 0
+          description: Accepted unique player reports, including reports subsequently rejected as invalid.
+        remaining:
+          type: integer
+          minimum: 0
+          description: max(0, limit - reserved - used).
+        resets_at:
+          type: string
+          format: date-time
+    PublisherFinancialAllowance:
+      type: object
+      required:
+        - limit
+        - billed_today
+        - outstanding
+        - remaining
+      properties:
+        limit:
+          type: integer
+          minimum: 0
+          description: Daily gross advertiser-charge ceiling.
+          format: int64
+        billed_today:
+          type: integer
+          minimum: 0
+          description: Charges billed during the current UTC day, regardless of when delivery was authorized.
+          format: int64
+        outstanding:
+          type: integer
+          minimum: 0
+          description: All unexpired unreported capacity plus accepted unsettled/held reports, across every day.
+          format: int64
+        remaining:
+          type: integer
+          minimum: 0
+          description: max(0, limit - billed_today - outstanding). Outstanding exposure is not reset at midnight.
+          format: int64
+    PublisherTrustSummary:
+      type: object
+      required:
+        - tier
+        - tier_entered_at
+        - automatic_promotion
+        - serving_paused_at
+        - review_hold_at
+        - pause_reason
+        - trust_version
+        - usage
+      properties:
+        tier:
+          anyOf:
+            - $ref: "#/components/schemas/PublisherTrustTier"
+            - type: "null"
+        tier_entered_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: >-
+            Probation starts when the first activated server is approved. Promotions and manual
+            assignments restart the tier measurement period.
+        automatic_promotion:
+          type: boolean
+          description: >-
+            Evaluated hourly, at most one tier per evaluation; time and current-tier validated activity
+            are required. Paused, held, inactive or suspended publishers cannot promote.
+        serving_paused_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Non-null disables new ad delivery and blocks unpaid payout actions.
+        review_hold_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: >-
+            Non-null holds validation/billing and unsettled earnings. Resuming serving alone does not
+            clear this hold.
+        pause_reason:
+          type:
+            - string
+            - "null"
+          description: Most recent pause reason; may remain after the hold is cleared.
+        trust_version:
+          type: integer
+          minimum: 1
+          description: Version required by publisher trust actions.
+        usage:
+          type: object
+          required:
+            - hour
+            - day
+          properties:
+            hour:
+              $ref: "#/components/schemas/PublisherUsageWindow"
+            day:
+              $ref: "#/components/schemas/PublisherUsageWindow"
+        financial:
+          $ref: "#/components/schemas/PublisherFinancialAllowance"
+    AdminPublisherTrustSummary:
+      allOf:
+        - $ref: "#/components/schemas/PublisherTrustSummary"
+        - type: object
+          required:
+            - evidence
+            - publisher_status
+          properties:
+            evidence:
+              type:
+                - object
+                - "null"
+              additionalProperties: true
+              description: Trigger counts, measurement window and optional administrative rejection flag.
+            publisher_status:
+              type: string
+              enum:
+                - active
+                - suspended
+      description: >-
+        financial is omitted unless the admin has admin.finance.view. Serving and review holds are
+        independent states.
+    AdminPublisherTrustResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/AdminPublisherTrustSummary"
+    PublisherTierAssignmentRequest:
+      type: object
+      required:
+        - action
+        - version
+        - reason
+        - tier_id
+        - automatic_promotion
+      properties:
+        action:
+          type: string
+          const: tier
+        version:
+          type: integer
+          description: Current trust_version from the publisher trust response.
+        reason:
+          type: string
+          description: Required audit reason.
+          maxLength: 2000
+        tier_id:
+          type: integer
+          minimum: 1
+          description: Existing active publisher trust tier ID, not an advertising price-tier ID.
+          format: int64
+        automatic_promotion:
+          type: boolean
+          description: >-
+            Set false to retain an intentional manual restriction. Saving even the same tier restarts
+            its measurement period.
+    PublisherModerationRequest:
+      type: object
+      required:
+        - action
+        - version
+        - reason
+      properties:
+        action:
+          type: string
+          enum:
+            - resume
+            - clear
+            - suspend
+            - reactivate
+            - reject_held
+          description: >-
+            resume clears only serving_paused_at and requires an active publisher; clear releases the
+            review hold and returns held reports to pending validation without resuming serving; suspend
+            blocks serving and sets a review hold; reactivate restores account status only; reject_held
+            schedules batch rejection of reviewed traffic without reversing historical billing.
+        version:
+          type: integer
+          description: Current trust_version from the publisher trust response.
+        reason:
+          type: string
+          description: Required audit reason.
+          maxLength: 2000
+    PublisherTrustActionRequest:
+      oneOf:
+        - $ref: "#/components/schemas/PublisherTierAssignmentRequest"
+        - $ref: "#/components/schemas/PublisherModerationRequest"
+    PageMeta:
+      type: object
+      required:
+        - current_page
+        - last_page
+        - per_page
+        - total
+        - from
+        - to
+      properties:
+        current_page:
+          type: integer
+          minimum: 1
+        last_page:
+          type: integer
+          minimum: 1
+        per_page:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        from:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+        to:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+    AdminPublisherRow:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - status
+        - servers_count
+        - active_servers_count
+        - last_heartbeat_at
+      properties:
+        id:
+          type:
+            - integer
+            - "null"
+          format: int64
+          description: Owning USER ID (U-...), used by /admin/publishers/{id}/trust.
+        name:
+          type: string
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        status:
+          type: string
+          enum:
+            - active
+            - suspended
+            - deleted
+        servers_count:
+          type: integer
+          minimum: 0
+        active_servers_count:
+          type: integer
+          minimum: 0
+        last_heartbeat_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        earnings_micros:
+          type: integer
+          minimum: 0
+          description: Lifetime validated publisher earnings; omitted unless can_view_money is true.
+          format: int64
+    AdminPublisherListResponse:
+      type: object
+      required:
+        - data
+        - meta
+        - can_manage_trust
+        - can_view_money
+        - can_view_publisher
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminPublisherRow"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
+        can_manage_trust:
+          type: boolean
+          description: Whether this admin can use publisher review and assignment endpoints.
+        can_view_money:
+          type: boolean
+        can_view_publisher:
+          type: boolean
+          description: Whether the admin may open user-account details.
+    PublisherDashboardResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: object
+          required:
+            - account
+            - trust
+            - server_count
+            - period
+            - metrics
+            - performance_chart
+            - generated_at
+          properties:
+            account:
+              type: object
+              required:
+                - id
+                - status
+                - name
+              properties:
+                id:
+                  type: integer
+                  minimum: 1
+                  description: Publisher ACCOUNT ID, distinct from the owning user ID.
+                  format: int64
+                status:
+                  type: string
+                name:
+                  type: string
+            trust:
+              allOf:
+                - $ref: "#/components/schemas/PublisherTrustSummary"
+                - required:
+                    - financial
+            server_count:
+              type: integer
+              minimum: 0
+            period:
+              type: object
+              required:
+                - today_start
+                - month_start
+                - month_end
+                - chart_start
+                - timezone
+              properties:
+                today_start:
+                  type: string
+                  format: date-time
+                month_start:
+                  type: string
+                  format: date-time
+                month_end:
+                  type: string
+                  format: date-time
+                chart_start:
+                  type: string
+                  format: date-time
+                timezone:
+                  type: string
+                  const: UTC
+            metrics:
+              type: object
+              required:
+                - earnings_today_micros
+                - earnings_month_micros
+                - impressions_today
+                - impressions_month
+                - effective_cpm_micros
+                - available_payout_micros
+              properties:
+                earnings_today_micros:
+                  type: integer
+                  minimum: 0
+                  format: int64
+                earnings_month_micros:
+                  type: integer
+                  minimum: 0
+                  format: int64
+                impressions_today:
+                  type: integer
+                  minimum: 0
+                impressions_month:
+                  type: integer
+                  minimum: 0
+                effective_cpm_micros:
+                  type: integer
+                  minimum: 0
+                  format: int64
+                available_payout_micros:
+                  type: integer
+                  minimum: 0
+                  description: Zero while serving is paused or earnings are held for review.
+                  format: int64
+            performance_chart:
+              type: array
+              items:
+                type: object
+                required:
+                  - date
+                  - label
+                  - earnings_micros
+                  - impressions
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  label:
+                    type: string
+                  earnings_micros:
+                    type: integer
+                    minimum: 0
+                    format: int64
+                  impressions:
+                    type: integer
+                    minimum: 0
+            generated_at:
+              type: string
+              format: date-time
+    FinancePermissions:
+      type: object
+      required:
+        - users
+        - campaigns
+        - servers
+        - manage
+      properties:
+        users:
+          type: boolean
+        campaigns:
+          type: boolean
+        servers:
+          type: boolean
+        manage:
+          type: boolean
+    FinancePayout:
+      type: object
+      required:
+        - id
+        - amount_micros
+        - status
+        - period_start
+        - period_end
+        - created_at
+        - paid_at
+        - version
+        - provider
+        - payment_method
+        - external_reference
+        - reason
+        - internal_note
+        - publisher
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        amount_micros:
+          type: integer
+          minimum: 0
+          format: int64
+        status:
+          type: string
+          enum:
+            - pending
+            - failed
+            - paid
+            - cancelled
+        period_start:
+          type:
+            - string
+            - "null"
+          format: date-time
+        period_end:
+          type:
+            - string
+            - "null"
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        paid_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+        provider:
+          type: string
+        payment_method:
+          type:
+            - string
+            - "null"
+        external_reference:
+          type:
+            - string
+            - "null"
+        reason:
+          type:
+            - string
+            - "null"
+        internal_note:
+          type:
+            - string
+            - "null"
+        publisher:
+          anyOf:
+            - type: object
+              required:
+                - id
+                - name
+                - deleted
+                - status
+              properties:
+                id:
+                  type: integer
+                  minimum: 1
+                  description: Owning user ID.
+                  format: int64
+                name:
+                  type: string
+                deleted:
+                  type: boolean
+                status:
+                  type: string
+                  enum:
+                    - active
+                    - suspended
+                    - deleted
+            - type: "null"
+    FinancePayoutDetail:
+      allOf:
+        - $ref: "#/components/schemas/FinancePayout"
+        - type: object
+          required:
+            - can_manage
+            - publisher_review_held
+            - balances
+            - minimum_micros
+            - history
+            - history_meta
+          properties:
+            can_manage:
+              type: boolean
+              description: >-
+                False while publisher serving is paused or a review hold exists, even for finance
+                managers.
+            publisher_review_held:
+              type: boolean
+              description: True if review_hold_at or serving_paused_at is non-null.
+            balances:
+              type: object
+              required:
+                - available_micros
+                - awaiting_micros
+                - reserved_micros
+              properties:
+                available_micros:
+                  type: integer
+                  format: int64
+                  description: >-
+                    Accounting balance after commitments; may be negative. A positive balance does not
+                    override a review hold.
+                awaiting_micros:
+                  type: integer
+                  minimum: 0
+                  format: int64
+                reserved_micros:
+                  type: integer
+                  minimum: 0
+                  format: int64
+            minimum_micros:
+              type: integer
+              minimum: 0
+              format: int64
+            history:
+              type: array
+              items:
+                type: object
+                required:
+                  - id
+                  - action
+                  - actor_name
+                  - details
+                  - created_at
+                properties:
+                  id:
+                    type: integer
+                    minimum: 1
+                    format: int64
+                  action:
+                    type: string
+                  actor_name:
+                    type: string
+                  details:
+                    type:
+                      - object
+                      - "null"
+                    additionalProperties: true
+                  created_at:
+                    type: string
+                    format: date-time
+            history_meta:
+              $ref: "#/components/schemas/PageMeta"
+    FinancePayoutDetailResponse:
+      type: object
+      required:
+        - data
+        - permissions
+      properties:
+        data:
+          $ref: "#/components/schemas/FinancePayoutDetail"
+        permissions:
+          $ref: "#/components/schemas/FinancePermissions"
+    FinancePayoutActionResponse:
+      type: object
+      required:
+        - data
+        - message
+      properties:
+        data:
+          $ref: "#/components/schemas/FinancePayoutDetail"
+        message:
+          type: string
+    FinancePayoutActionRequest:
+      type: object
+      required:
+        - version
+        - action
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: Current payout version.
+        action:
+          type: string
+          enum:
+            - paid
+            - failed
+            - cancelled
+            - retry
+        payment_method:
+          type:
+            - string
+            - "null"
+          enum:
+            - bank_transfer
+            - paypal
+            - other
+            - null
+        external_reference:
+          type:
+            - string
+            - "null"
+          maxLength: 255
+        paid_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$
+          description: Required for paid. UTC seconds with Z; cannot precede payout creation or be in the future.
+        reason:
+          type:
+            - string
+            - "null"
+          maxLength: 2000
+        internal_note:
+          type:
+            - string
+            - "null"
+          maxLength: 2000
+      allOf:
+        - if:
+            properties:
+              action:
+                const: paid
+          then:
+            required:
+              - payment_method
+              - external_reference
+              - paid_at
+            properties:
+              payment_method:
+                type: string
+              external_reference:
+                type: string
+                minLength: 1
+              paid_at:
+                type: string
+        - if:
+            properties:
+              action:
+                enum:
+                  - failed
+                  - cancelled
+          then:
+            required:
+              - reason
+            properties:
+              reason:
+                type: string
+                minLength: 1

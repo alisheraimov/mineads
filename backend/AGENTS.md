@@ -129,3 +129,7 @@ Before relying on a package's API, confirm its installed version:
 - Run `vendor/bin/phpunit` to call the test runner directly. It accepts the same file path and `--filter=testName` arguments.
 
 </laravel-boost-guidelines>
+
+## Project phase
+
+The project was renamed from MineAds to VoxelAds. It has not launched and is still in development. Assume a fresh database when designing features; do not add legacy-entity migration or compatibility scope unless explicitly requested.

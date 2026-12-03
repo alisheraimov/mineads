@@ -139,7 +139,7 @@ class FinanceController extends Controller
                 $user = User::withTrashed()->lockForUpdate()->find($publisherUserId);
                 $publisher = PublisherAccount::lockForUpdate()->findOrFail($publisherId);
                 $payout = Payout::lockForUpdate()->findOrFail($id);
-                abort_unless($user && ! $user->trashed() && $user->status === 'active' && $publisher->status === 'active', 409, 'This publisher is suspended or deleted. Payment actions are blocked.');
+                abort_unless($user && ! $user->trashed() && $user->status === 'active' && $publisher->status === 'active' && ! $publisher->review_hold_at && ! $publisher->serving_paused_at, 409, 'This publisher is suspended, deleted, or held for review. Payment actions are blocked.');
                 abort_unless((int) $payout->version === (int) $input['version'], 409, 'This payout changed. Refresh before recording an outcome.');
                 $action = $input['action'];
                 abort_unless($payout->status === ($action === 'retry' ? 'failed' : 'pending'), 409, 'This action is not available for the current payout status.');

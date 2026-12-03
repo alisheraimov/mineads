@@ -103,7 +103,7 @@ class AdminFinanceService
             ->selectRaw('publisher_account_id, SUM(amount_micros) as amount')->groupBy('publisher_account_id');
         $available = DB::table('publisher_accounts as a')->leftJoinSub($released, 'released', 'released.publisher_account_id', '=', 'a.id')
             ->leftJoinSub($committed, 'committed', 'committed.publisher_account_id', '=', 'a.id')
-            ->selectRaw('a.id, a.user_id, COALESCE(released.amount,0) - COALESCE(committed.amount,0) as available');
+            ->selectRaw('a.id, a.user_id, a.review_hold_at, a.serving_paused_at, COALESCE(released.amount,0) - COALESCE(committed.amount,0) as available');
         $sum = 0;
         $inconsistent = [];
         $inconsistentCount = 0;
@@ -114,7 +114,7 @@ class AdminFinanceService
                 if (count($inconsistent) < 20) {
                     $inconsistent[] = ['user_id' => $a->user_id, 'available_micros' => $amount];
                 }
-            } else {
+            } elseif (! $a->review_hold_at && ! $a->serving_paused_at) {
                 $sum += $amount;
             }
         }
@@ -122,7 +122,7 @@ class AdminFinanceService
         return [
             'advertiser_funds_micros' => (int) DB::table('advertiser_ledger_entries')->sum('amount_micros'),
             'awaiting_micros' => (int) DB::table('publisher_ledger_entries')->where('type', 'pending_earning')->sum('amount_micros'),
-            'held_micros' => (int) DB::table('publisher_ledger_entries as e')->join('servers as s', 's.id', '=', 'e.server_id')->where('e.type', 'pending_earning')->where('s.status', 'suspended')->sum('e.amount_micros'),
+            'held_micros' => (int) DB::table('publisher_ledger_entries as e')->join('publisher_accounts as a', 'a.id', '=', 'e.publisher_account_id')->leftJoin('servers as s', 's.id', '=', 'e.server_id')->where('e.type', 'pending_earning')->where(fn ($q) => $q->where('s.status', 'suspended')->orWhereNotNull('a.review_hold_at')->orWhereNotNull('a.serving_paused_at'))->sum('e.amount_micros'),
             'available_micros' => $sum, 'reserved_micros' => (int) Payout::query()->whereIn('status', ['pending', 'processing'])->sum('amount_micros'),
             'inconsistent_count' => $inconsistentCount, 'inconsistencies' => $inconsistent,
         ];
@@ -149,7 +149,7 @@ class AdminFinanceService
             $q->where('e.type', $input['type']);
         }
         if ($publisher && ($input['held'] ?? false)) {
-            $q->where('e.type', 'pending_earning')->where('r.status', 'suspended');
+            $q->where('e.type', 'pending_earning')->where(fn ($q) => $q->where('r.status', 'suspended')->orWhereNotNull('a.review_hold_at')->orWhereNotNull('a.serving_paused_at'));
         }
         if (! empty($input['search'])) {
             $search = trim($input['search']);
@@ -186,7 +186,7 @@ class AdminFinanceService
     public function ledgerRows(Builder $q, string $kind): Builder
     {
         return $q->select(['e.id', 'e.type', 'e.amount_micros', 'e.reference_type', 'e.reference_id', 'e.created_at', 'u.id as user_id', 'u.name as user_name', 'u.deleted_at as user_deleted_at', 'r.id as related_id', 'r.name as related_name', 'r.deleted_at as related_deleted_at'])
-            ->when($kind === 'publisher', fn ($q) => $q->addSelect(['e.settled_at', 'r.status as server_status']));
+            ->when($kind === 'publisher', fn ($q) => $q->addSelect(['e.settled_at', 'r.status as server_status', 'a.review_hold_at', 'a.serving_paused_at']));
     }
 
     public function ledgerRow(object $e): array
@@ -195,7 +195,7 @@ class AdminFinanceService
             'reference_type' => $e->reference_type, 'reference_id' => $e->reference_id ? (int) $e->reference_id : null, 'created_at' => $this->iso($e->created_at),
             'account' => ['id' => (int) $e->user_id, 'name' => $e->user_name, 'deleted' => (bool) $e->user_deleted_at],
             'related' => $e->related_id ? ['id' => (int) $e->related_id, 'name' => $e->related_name, 'deleted' => (bool) $e->related_deleted_at] : null,
-            'settled_at' => $this->iso($e->settled_at ?? null), 'held' => $e->type === 'pending_earning' && ($e->server_status ?? null) === 'suspended'];
+            'settled_at' => $this->iso($e->settled_at ?? null), 'held' => $e->type === 'pending_earning' && (($e->server_status ?? null) === 'suspended' || ($e->review_hold_at ?? null) || ($e->serving_paused_at ?? null))];
     }
 
     public function payoutQuery(array $input): \Illuminate\Database\Eloquent\Builder
@@ -229,7 +229,8 @@ class AdminFinanceService
     {
         $row = $this->payoutRow($payout);
         $p = $payout->publisherAccount;
-        $row['can_manage'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active';
+        $row['can_manage'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active' && ! $p?->review_hold_at && ! $p?->serving_paused_at;
+        $row['publisher_review_held'] = (bool) ($p?->review_hold_at || $p?->serving_paused_at);
         $row['balances'] = [
             'available_micros' => $p ? $this->balances->rawAvailableMicros($p) : 0,
             'awaiting_micros' => $p ? (int) DB::table('publisher_ledger_entries')->where('publisher_account_id', $p->id)->where('type', 'pending_earning')->sum('amount_micros') : 0,

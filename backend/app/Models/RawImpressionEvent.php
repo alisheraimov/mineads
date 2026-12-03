@@ -17,6 +17,7 @@ class RawImpressionEvent extends Model
     protected function casts(): array
     {
         return [
+            'publisher_held' => 'boolean',
             'displayed_at' => 'datetime',
             'received_at' => 'datetime',
             'validated_at' => 'datetime',

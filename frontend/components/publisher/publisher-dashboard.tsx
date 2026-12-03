@@ -14,6 +14,8 @@ import { EarningsChart } from "@/components/publisher/earnings-chart";
 import { getPublisherDashboard, PublisherDashboard as DashboardData } from "@/lib/publisher";
 import { ApiError, User, clearToken, getCurrentUser, logout } from "@/lib/auth";
 
+import { PublisherAllowances } from './publisher-allowances';
+
 type LoadState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; user: User; dashboard: DashboardData };
 
 export function PublisherDashboard() {
@@ -82,6 +84,7 @@ function DashboardContent({ dashboard }: { dashboard: DashboardData }) {
         <div><h1 className="text-2xl font-semibold">Dashboard</h1><p className="mt-2 text-sm text-muted-foreground">Your server performance and earnings at a glance.</p></div>
         {dashboard.server_count > 0 && <AddServerButton />}
       </div>
+      <PublisherAllowances trust={dashboard.trust}/>
       {dashboard.server_count === 0 ? (
         <section className="rounded-lg border bg-card p-6 sm:p-8">
           <div className="max-w-[580px]">

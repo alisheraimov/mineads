@@ -684,7 +684,7 @@ class PluginApiTest extends TestCase
             'received_at' => now(),
         ]);
 
-        return RawImpressionEvent::factory()->create([
+        return RawImpressionEvent::factory()->withReservation()->create([
             'ad_delivery_id' => $delivery->id,
             'server_id' => $delivery->server_id,
             'player_session_id' => null,

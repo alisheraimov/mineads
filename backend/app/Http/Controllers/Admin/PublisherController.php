@@ -50,6 +50,6 @@ class PublisherController extends Controller
             $row['last_heartbeat_at'] = $a->last_heartbeat_at ? CarbonImmutable::parse($a->last_heartbeat_at, 'UTC')->toISOString() : null;
 
             return $row;
-        }), 'meta' => $service->meta($page), 'can_view_money' => $money, 'can_view_publisher' => $request->user()->adminCan('admin.users.view')]);
+        }), 'meta' => $service->meta($page), 'can_manage_trust' => $request->user()->adminCan('admin.servers.manage'), 'can_view_money' => $money, 'can_view_publisher' => $request->user()->adminCan('admin.users.view')]);
     }
 }

@@ -6,11 +6,13 @@ use App\Models\AdCreative;
 use App\Models\AdDelivery;
 use App\Models\AdminCreativeEvent;
 use App\Models\AdvertiserLedgerEntry;
+use App\Models\PublisherAccount;
 use App\Models\PublisherLedgerEntry;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
 use App\Models\ServerHeartbeat;
 use App\Models\ServerReviewEvent;
+use App\Models\User;
 use App\Models\ValidatedImpression;
 use Illuminate\Support\Facades\DB;
 
@@ -33,6 +35,14 @@ class ImpressionValidationService
     public function validate(int $rawImpressionEventId): void
     {
         DB::transaction(function () use ($rawImpressionEventId): void {
+            $lookup = RawImpressionEvent::find($rawImpressionEventId);
+            if (! $lookup) {
+                return;
+            }
+            $publisherId = Server::withTrashed()->whereKey($lookup->server_id)->value('publisher_account_id');
+            $publisherUserId = PublisherAccount::whereKey($publisherId)->value('user_id');
+            $user = User::withTrashed()->lockForUpdate()->find($publisherUserId);
+            $publisher = PublisherAccount::lockForUpdate()->find($publisherId);
             $raw = RawImpressionEvent::query()
                 ->with(['adDelivery.campaign', 'playerSession'])
                 ->lockForUpdate()
@@ -45,7 +55,15 @@ class ImpressionValidationService
             $delivery = $raw->adDelivery;
             $server = Server::withTrashed()->lockForUpdate()->find($raw->server_id);
 
+            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->serving_paused_at || $publisher->review_hold_at || $raw->publisher_held) {
+                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_review_hold']);
+
+                return;
+            }
             $decision = $this->decide($raw, $delivery, $server);
+            if (! $raw->publisher_reservation_id && $decision['status'] === 'valid') {
+                $decision = $this->invalid('missing_publisher_reservation');
+            }
 
             $raw->update([
                 'validation_status' => $decision['status'],
@@ -54,6 +72,13 @@ class ImpressionValidationService
                 'validated_at' => now(),
             ]);
 
+            app(PublisherAbuseService::class)->evaluate($publisher);
+            if ($decision['status'] === 'valid' && $publisher->review_hold_at) {
+                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_review_hold', 'validated_at' => null]);
+
+                return;
+            }
+            app(PublisherAllowanceService::class)->settle($publisher, $raw, $decision['status'] === 'valid');
             if ($decision['status'] !== 'valid' || ! $delivery || ! $server) {
                 return;
             }

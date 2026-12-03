@@ -16,6 +16,8 @@ import { ApiError, clearToken } from "@/lib/auth";
 import { adminRoleLabels, changeAdminUser, getAdminUser, permissionLabel, roleLabel, userDateTime, type AdminRole, type UserDetail } from "@/lib/admin-users";
 import { UserField, UserPanel, UserSelect, UserStatus, UsersBreadcrumb, UsersError, UsersLoading } from "./user-shared";
 
+import { AdminPublisherTrust } from './admin-publisher-trust';
+
 type Action = "suspend" | "reactivate" | "delete" | "role";
 const titles: Record<Action,string> = {suspend:"Suspend user", reactivate:"Reactivate user", delete:"Delete user", role:"Change admin role"};
 
@@ -68,6 +70,7 @@ export function AdminUserDetails({ id }: {id:string}) {
         {user.can_manage ? <><p className="text-sm leading-6 text-muted-foreground">{user.status === "suspended" ? "Restore sign-in and delivery eligibility. Existing campaign, server and account restrictions still apply." : "Suspend this user to block sign-in and stop campaign or server ad delivery."}</p><Button variant="outline" className="w-full" onClick={()=>setAction(user.status === "suspended" ? "reactivate" : "suspend")}>{user.status === "suspended" ? "Reactivate user" : "Suspend user"}</Button><div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Delete account</h3><p className="text-xs leading-5 text-muted-foreground">Disable access and delivery while retaining financial and reporting history.</p><Button variant="destructive" className="w-full" onClick={()=>setAction("delete")}>Delete user</Button></div></> : <p className="text-sm leading-6 text-muted-foreground">{user.protected_reason}</p>}
       </UserPanel>
     </div>
+    {user.role === "publisher" && user.status !== "deleted" && <AdminPublisherTrust id={id}/>}
     <p className="text-xs text-muted-foreground">Account identity is read-only here. Operational details stay in the relevant console section.</p>
     {action && <UserActionDialog key={action} action={action} user={user} roles={loaded?.roles ?? []} onClose={()=>setAction(undefined)} onSaved={()=>{setAction(undefined);setNotice(action === "delete" ? "User deleted. Historical records have been retained." : action === "role" ? "Admin role updated. Existing sessions have been signed out." : action === "suspend" ? "User suspended. Existing sessions have been signed out." : "User reactivated. Existing restrictions still apply.");setAttempt(v=>v+1);}} />}
     <Dialog open={!!operational} onOpenChange={open=>{if(!open)setOperational("");}}><DialogContent><DialogHeader><DialogTitle>{operational}</DialogTitle><DialogDescription>This management section is coming soon. The account summary above shows the current totals for this user.</DialogDescription></DialogHeader><Button variant="outline" onClick={()=>setOperational("")}><ArrowLeft aria-hidden="true" />Back to user</Button></DialogContent></Dialog>

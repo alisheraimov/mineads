@@ -10,6 +10,10 @@ class PublisherBalanceService
 {
     public function availableMicros(PublisherAccount $publisher): int
     {
+        if ($publisher->review_hold_at || $publisher->serving_paused_at) {
+            return 0;
+        }
+
         return max(0, $this->rawAvailableMicros($publisher));
     }
 

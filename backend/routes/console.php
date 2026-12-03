@@ -9,3 +9,6 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('publishers:prepare-payouts')->dailyAt('00:10')->timezone('UTC')->withoutOverlapping();
+
+Schedule::command('publishers:maintain-allowances')->everyMinute()->withoutOverlapping();
+Schedule::command('publishers:promote')->hourly()->withoutOverlapping();

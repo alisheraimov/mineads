@@ -7,12 +7,16 @@ use App\Models\AdCreative;
 use App\Models\AdDelivery;
 use App\Models\Campaign;
 use App\Models\PlayerSession;
+use App\Models\PublisherAccount;
 use App\Models\RateTier;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
 use App\Models\ServerApiToken;
 use App\Models\ServerHeartbeat;
+use App\Models\User;
 use App\Services\CampaignBudgetService;
+use App\Services\PublisherAbuseService;
+use App\Services\PublisherAllowanceService;
 use App\Services\ServerReviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -138,14 +142,17 @@ class PluginApiController extends Controller
             'audiences.*.audience_id' => ['required', 'string', 'max:128'],
             'audiences.*.country' => ['nullable', 'string', 'size:2'],
             'audiences.*.language' => ['nullable', 'string', 'max:16'],
-            'audiences.*.eligible_player_count' => ['required', 'integer', 'min:0'],
+            'audiences.*.eligible_player_count' => ['required', 'integer', 'min:0', 'max:100000'],
             'audiences.*.players' => ['nullable', 'array', 'max:250'],
             'audiences.*.players.*.player_session_id' => ['required_with:audiences.*.players', 'string', 'max:128'],
             'audiences.*.players.*.player_hash' => ['required_with:audiences.*.players', 'string', 'max:128'],
         ]);
 
         $decisions = DB::transaction(function () use ($server, $data) {
+            User::withTrashed()->lockForUpdate()->find($server->publisherAccount->user_id);
+            $publisher = PublisherAccount::lockForUpdate()->findOrFail($server->publisher_account_id);
             $server = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $server->setRelation('publisherAccount', $publisher);
 
             return collect($data['audiences'])->map(function (array $audience) use ($server, $data) {
                 $country = isset($audience['country']) ? strtoupper($audience['country']) : null;
@@ -187,6 +194,12 @@ class PluginApiController extends Controller
                     'expires_at' => now()->addMinutes(5),
                     'requested_at' => now(),
                 ]);
+
+                if (! app(PublisherAllowanceService::class)->reserve($server->publisherAccount, $delivery)) {
+                    $delivery->delete();
+
+                    return $this->recordNoFill($server, $data['placement'], $audience, $country, $language, 'publisher_allowance_exhausted');
+                }
 
                 return [
                     'audience_id' => $audience['audience_id'],
@@ -247,57 +260,41 @@ class PluginApiController extends Controller
             return response()->json(['message' => 'Impression token has expired.'], 422);
         }
 
-        $accepted = 0;
-        $duplicates = 0;
-        $rawImpressionEventIds = [];
-
-        DB::transaction(function () use ($data, $server, $delivery, &$accepted, &$duplicates, &$rawImpressionEventIds): void {
-            foreach ($data['players'] as $player) {
-                $session = null;
-
-                if (! empty($player['player_session_id'])) {
-                    $session = PlayerSession::query()
-                        ->where('server_id', $server->id)
-                        ->where('session_token', $player['player_session_id'])
-                        ->first();
-                }
-
-                $raw = RawImpressionEvent::query()->firstOrCreate(
-                    [
-                        'ad_delivery_id' => $delivery->id,
-                        'player_hash' => $player['player_hash'],
-                    ],
-                    [
-                        'server_id' => $server->id,
-                        'player_session_id' => $session?->id,
-                        'displayed_at' => $data['displayed_at'],
-                        'received_at' => now(),
-                        'validation_status' => 'pending',
-                    ],
-                );
-
-                if (! $raw->wasRecentlyCreated) {
-                    $duplicates++;
-
-                    continue;
-                }
-
-                $rawImpressionEventIds[] = $raw->id;
-                $accepted++;
+        $result = DB::transaction(function () use ($data, $server, $delivery): array {
+            User::withTrashed()->lockForUpdate()->find($server->publisherAccount->user_id);
+            $publisher = PublisherAccount::lockForUpdate()->findOrFail($server->publisher_account_id);
+            app(PublisherAllowanceService::class)->expire($publisher);
+            $reservation = DB::table('publisher_delivery_reservations')->where('ad_delivery_id', $delivery->id)->lockForUpdate()->first();
+            if (! $reservation || $reservation->expired_at || now()->gte($delivery->expires_at)) {
+                return ['error' => 'Impression reservation has expired.'];
             }
-        });
+            $players = collect($data['players'])->unique('player_hash');
+            $existing = RawImpressionEvent::where('ad_delivery_id', $delivery->id)->whereIn('player_hash', $players->pluck('player_hash'))->pluck('player_hash')->all();
+            $existing = array_fill_keys($existing, true);
+            $new = $players->reject(fn (array $p): bool => isset($existing[$p['player_hash']]));
+            if ($new->count() > $reservation->authorized_count - $reservation->reported_count) {
+                app(PublisherAbuseService::class)->overreport($publisher, $reservation);
 
-        foreach ($rawImpressionEventIds as $rawImpressionEventId) {
-            ValidateRawImpressionEvent::dispatch($rawImpressionEventId);
+                return ['error' => 'Reported players exceed this delivery reservation.'];
+            }
+            $held = $publisher->review_hold_at || $publisher->serving_paused_at || $publisher->status !== 'active' || $publisher->user?->status !== 'active';
+            foreach ($new as $player) {
+                $session = ! empty($player['player_session_id']) ? PlayerSession::where('server_id', $server->id)->where('session_token', $player['player_session_id'])->first() : null;
+                $raw = RawImpressionEvent::create(['ad_delivery_id' => $delivery->id, 'server_id' => $server->id, 'player_session_id' => $session?->id, 'player_hash' => $player['player_hash'], 'displayed_at' => $data['displayed_at'], 'received_at' => now(), 'publisher_account_id' => $publisher->id, 'publisher_reservation_id' => $reservation->id, 'publisher_held' => (bool) $held, 'validation_status' => $held ? 'review' : 'pending', 'invalid_reason' => $held ? 'publisher_review_hold' : null]);
+                if (! $held) {
+                    ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
+                }
+            }
+            app(PublisherAllowanceService::class)->consume($reservation, $new->count());
+
+            return ['accepted' => $new->count(), 'duplicates' => count($data['players']) - $new->count(), 'status' => $held ? 'held' : 'queued'];
+        }, 3);
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
         }
-
         $server->update(['last_seen_at' => now()]);
 
-        return response()->json([
-            'accepted' => $accepted,
-            'duplicates' => $duplicates,
-            'status' => 'queued',
-        ]);
+        return response()->json($result);
     }
 
     private function authenticateServer(Request $request): ?Server
@@ -357,6 +354,7 @@ class PluginApiController extends Controller
             && $server->review_status === 'approved'
             && $server->activated_at !== null
             && $publisher?->status === 'active'
+            && ! $publisher->serving_paused_at
             && $publisher->user?->status === 'active';
     }
 
@@ -455,7 +453,7 @@ class PluginApiController extends Controller
             ->first();
     }
 
-    private function recordNoFill(Server $server, string $placement, array $audience, ?string $country, ?string $language): array
+    private function recordNoFill(Server $server, string $placement, array $audience, ?string $country, ?string $language, string $reason = 'no_eligible_campaign'): array
     {
         AdDelivery::query()->create([
             'server_id' => $server->id,
@@ -471,6 +469,7 @@ class PluginApiController extends Controller
             'audience_id' => $audience['audience_id'],
             'decision' => 'no_fill',
             'retry_after_seconds' => 120,
+            'reason' => $reason,
         ];
     }
 }

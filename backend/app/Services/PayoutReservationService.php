@@ -15,6 +15,7 @@ class PayoutReservationService
      */
     public function reserve(Payout $payout, PublisherAccount $publisher): void
     {
+        abort_if($publisher->review_hold_at || $publisher->serving_paused_at, 409, 'Publisher earnings are held for review.');
         $entries = PublisherLedgerEntry::query()->where('publisher_account_id', $publisher->id)
             ->where('type', 'payable')
             ->where('amount_micros', '>', 0)->orderBy('created_at')->orderBy('id')->lockForUpdate()->get();

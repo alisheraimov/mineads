@@ -18,7 +18,7 @@ export type FinancePayout = {
  external_reference: string | null; reason: string | null; internal_note: string | null; publisher: FinanceIdentity | null;
 };
 export type FinancePayoutDetail = FinancePayout & {
- can_manage: boolean; balances: { available_micros: number; awaiting_micros: number; reserved_micros: number }; minimum_micros: number;
+ can_manage: boolean; publisher_review_held?: boolean; balances: { available_micros: number; awaiting_micros: number; reserved_micros: number }; minimum_micros: number;
  history: { id: number; action: string; actor_name: string; created_at: string; details: { from?: string; to?: string; amount_micros?: number; reason?: string | null; external_reference?: string | null; paid_at?: string | null; internal_note?: string | null } }[];
  history_meta: PageMeta;
 };
