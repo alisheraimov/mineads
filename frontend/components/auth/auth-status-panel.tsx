@@ -77,7 +77,7 @@ export function AccountReadyPanel() {
           : "Start with your first campaign. You'll manage your creatives, budgets and campaign reports in your account."}
       </p>
       <PrimaryButton asChild className="h-10 w-full">
-        <Link href={isPublisher ? "/publisher" : "/account"}>
+        <Link href={isPublisher ? "/publisher" : "/advertiser/campaigns/new"}>
           {isPublisher ? "Go to publisher dashboard" : "Create your first campaign"}
         </Link>
       </PrimaryButton>
