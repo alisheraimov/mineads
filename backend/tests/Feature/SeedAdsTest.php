@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\AdCreative;
 use App\Models\AdvertiserAccount;
 use App\Models\Campaign;
+use Faker\Generator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
@@ -15,9 +17,12 @@ class SeedAdsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_seeds_draft_campaigns_and_pending_creatives_by_default(): void
+    public function test_seeds_draft_campaigns_and_pending_creatives_without_using_faker(): void
     {
         $advertiser = AdvertiserAccount::factory()->create();
+        $this->app->resolving(Generator::class, function (): never {
+            throw new LogicException('Ad seeding must work without Faker.');
+        });
 
         $this->artisan('ads:seed', ['--advertiser' => $advertiser->id])->assertSuccessful();
 
@@ -35,6 +40,8 @@ class SeedAdsTest extends TestCase
             foreach ($campaign->creatives as $creative) {
                 $this->assertSame('pending_review', $creative->status);
                 $this->assertSame('chat', $creative->type);
+                $this->assertStringStartsWith('[Sponsored]', $creative->message_text);
+                $this->assertSame('https://example.com/', $creative->click_url);
                 $this->assertNotNull($creative->review_submitted_at);
             }
         }

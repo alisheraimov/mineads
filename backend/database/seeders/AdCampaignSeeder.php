@@ -2,14 +2,13 @@
 
 namespace Database\Seeders;
 
-use App\Models\AdCreative;
 use App\Models\AdvertiserAccount;
 use App\Models\Campaign;
 use App\Services\AdminCreativeService;
-use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -42,39 +41,44 @@ class AdCampaignSeeder extends Seeder
                 }
 
                 $advertiserId = $advertiser->id;
-                $campaigns = Campaign::factory()->for($advertiser)
-                    ->count((int) $options['campaigns'])
-                    ->state(fn (array $attributes): array => ['name' => $options['prefix'].' '.$attributes['name']])
-                    ->create([
+                $campaigns = collect();
+                $createdCampaigns = (int) $options['campaigns'];
+                $batch = Str::random(8);
+
+                for ($number = 1; $number <= $createdCampaigns; $number++) {
+                    $campaign = $advertiser->campaigns()->create([
+                        'name' => "{$options['prefix']} Campaign {$number}-{$batch}",
                         'status' => $options['campaign-status'],
                         'daily_budget_micros' => $options['daily-budget-micros'],
                         'total_budget_micros' => $options['total-budget-micros'],
                         'starts_at' => now()->subDay(),
                         'ends_at' => $options['campaign-status'] === 'ended' ? now() : now()->addDays(30),
                     ]);
-
-                foreach ($campaigns as $campaign) {
                     $campaign->targets()->create([
                         'country_code' => $options['country'],
                         'server_category' => $options['server-category'],
                     ]);
+                    $campaigns->push($campaign);
                 }
-
-                $createdCampaigns = $campaigns->count();
             }
 
             $creativeStatus = $options['creative-status'];
+            $creativesPerCampaign = (int) $options['creatives'];
 
             foreach ($campaigns as $campaign) {
-                AdCreative::factory()->for($campaign)->count((int) $options['creatives'])
-                    ->sequence(fn (Sequence $sequence): array => ['name' => $options['prefix'].' Creative '.($sequence->index + 1)])
-                    ->create([
+                for ($number = 1; $number <= $creativesPerCampaign; $number++) {
+                    $campaign->creatives()->create([
+                        'name' => "{$options['prefix']} Creative {$number}",
+                        'type' => 'chat',
+                        'message_text' => "[Sponsored] Sample chat ad {$number}. Visit Example.com to learn more.",
+                        'click_url' => 'https://example.com/',
                         'status' => $creativeStatus === 'paused' ? 'approved' : $creativeStatus,
                         'is_paused' => $creativeStatus === 'paused',
                         'language' => $options['language'],
                         'rejection_reason' => $creativeStatus === 'rejected' ? 'Sample moderation rejection.' : null,
                         'review_submitted_at' => now(),
                     ]);
+                }
             }
 
             DB::afterCommit(fn () => app(AdminCreativeService::class)->invalidate($advertiserId));
@@ -82,7 +86,7 @@ class AdCampaignSeeder extends Seeder
             return [
                 'advertiser' => $advertiserId,
                 'campaigns' => $createdCampaigns,
-                'creatives' => $campaigns->count() * (int) $options['creatives'],
+                'creatives' => $campaigns->count() * $creativesPerCampaign,
             ];
         });
     }
