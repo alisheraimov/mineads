@@ -35,7 +35,7 @@ class ServerReviewWorkflowTest extends TestCase
         $activated = $this->postJson('/api/plugin/v1/activate', ['setup_token' => $created->json('data.setup_token')])->assertCreated()->assertJsonPath('config.enabled', false);
         $token = $activated->json('api_token');
         $this->withToken($token)->postJson('/api/plugin/v1/heartbeat', ['online_players' => 15])->assertOk()->assertJsonPath('config.enabled', false);
-        $this->postJson('/api/plugin/v1/ads/request', ['placement' => 'chat', 'audiences' => [['audience_id' => 'test', 'eligible_player_count' => 15]]])->assertOk()->assertJsonPath('decisions.0.decision', 'no_fill');
+        $this->postJson('/api/plugin/v1/ads/request', ['placement' => 'chat', 'audiences' => [['audience_id' => 'test', 'language' => 'en', 'eligible_player_count' => 15]]])->assertOk()->assertJsonPath('decisions.0.decision', 'no_fill');
         $this->seed(AdminPermissionSeeder::class);
         $owner = User::factory()->create(['role' => 'admin']);
         $owner->assignRole('admin-owner');

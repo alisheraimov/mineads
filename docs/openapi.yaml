@@ -210,17 +210,24 @@ paths:
     post:
       tags:
         - Plugin API
-      summary: Report displayed ad impressions
+      summary: Report impressions for multiple ad deliveries
       description: >-
-        Reports must arrive within the delivery's five-minute deadline and fit its reserved
-        unique-player count. Player hashes are deduplicated within the batch and across earlier
-        reports for the same delivery. An over-capacity batch is rejected in full with HTTP 422 and
-        may contribute to an abuse pause. Accepted reports consume impression allowance even if
-        subsequently invalid. Paused, held or inactive publishers can still report existing authorized
-        deliveries before expiry; these reports are stored as held without billing. Accepted
-        pending/held reports retain financial reservations after delivery expiry. Only validated,
-        permitted impressions become billable. Plugin ingress is limited to 120 requests per minute
-        across plugin endpoints, keyed by bearer token or IP when no token is supplied.
+        Authenticate once and submit up to 20 reports with at most 500 player records in total.
+        Reports are processed in request order, with an independent result and transaction for each
+        report. Each report must fit the delivery's remaining reservation and be processed before
+        its five-minute deadline. Player hashes are deduplicated within each report and against
+        earlier accepted reports for the same delivery. An over-capacity report is rejected in full
+        and may contribute to an abuse pause. Accepted reports consume allowance even if
+        subsequently invalid. New reports are rejected if the publisher or its user is inactive,
+        serving is paused, or the publisher is on review hold. This rejection consumes no
+        reserved slots.
+        Only validated, permitted impressions become billable.
+        If the request returns a 5xx or no response, retry the whole batch with the same report IDs
+        and payloads. Earlier reports may have already committed. An identical accepted report
+        returns its original queued result even after delivery expiry or a publisher status change.
+        Changing a previously accepted report under the same ID produces report_id_conflict.
+        Ingress is limited to 120 requests per minute
+        across plugin endpoints per bearer token or IP.
       operationId: reportPluginImpressions
       security:
         - ServerBearerAuth: []
@@ -232,39 +239,30 @@ paths:
               $ref: "#/components/schemas/ImpressionReportRequest"
       responses:
         "200":
-          description: Report accepted as queued or held; retries may return zero new impressions.
+          description: One result per report, in request order. Outcomes may differ within a batch.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImpressionReportResponse"
+              example:
+                results:
+                  - report_id: report-42-a
+                    status: queued
+                    accepted: 1
+                    duplicates: 0
+                  - report_id: report-43-a
+                    status: rejected
+                    code: token_expired
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "404":
-          description: Unknown ad delivery
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "422":
-          description: >-
-            Invalid request, nonexistent delivery ID, invalid/expired token, missing/expired
-            reservation, or too many unique players for the reservation.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                overCapacity:
-                  value:
-                    message: Reported players exceed this delivery reservation.
-                expiredReservation:
-                  value:
-                    message: Impression reservation has expired.
-                invalidToken:
-                  value:
-                    message: Invalid impression token.
+          $ref: "#/components/responses/ValidationError"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: >-
+            Batch processing failed. Earlier reports may have committed. Resend the batch
+            with the same report IDs and payloads.
   /publisher/dashboard:
     get:
       tags:
@@ -1008,6 +1006,7 @@ components:
       description: Group of players sharing coarse targeting attributes for a single ad decision.
       required:
         - audience_id
+        - language
         - eligible_player_count
       properties:
         audience_id:
@@ -1024,10 +1023,9 @@ components:
           maxLength: 2
           example: US
         language:
-          type:
-            - string
-            - "null"
-          description: Language or locale bucket for the audience, usually based on Minecraft client locale.
+          type: string
+          description: Audience language code, usually derived from the Minecraft client locale. The API lowercases it and only serves creatives in that language.
+          minLength: 1
           maxLength: 16
           example: en
         eligible_player_count:
@@ -1117,7 +1115,6 @@ components:
       required:
         - audience_id
         - decision
-        - retry_after_seconds
         - reason
       properties:
         audience_id:
@@ -1129,12 +1126,6 @@ components:
           description: Indicates that no eligible ad is available for this audience bucket.
           enum:
             - no_fill
-        retry_after_seconds:
-          type: integer
-          description: >-
-            Suggested retry delay (currently 120 seconds). Capacity is not guaranteed to be available
-            then.
-          example: 120
         reason:
           type: string
           enum:
@@ -1188,15 +1179,33 @@ components:
           format: date-time
     ImpressionReportRequest:
       type: object
-      description: Request payload reporting which players were shown a previously served ad.
-      required: [ad_delivery_id, impression_token, displayed_at, players]
+      required: [deliveries]
       properties:
+        deliveries:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Every report ID must be distinct within the batch. At most 500 player records across all items.
+          items:
+            $ref: "#/components/schemas/ImpressionDeliveryReport"
+    ImpressionDeliveryReport:
+      type: object
+      required: [report_id, ad_delivery_id, impression_token, displayed_at, players]
+      properties:
+        report_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Plugin-generated ID for this report, unique per server. Reuse it with the same payload on retries.
+          example: report-42-a
         ad_delivery_id:
           type: integer
           format: int64
+          minimum: 1
           description: Delivery identifier returned by the ad request endpoint.
         impression_token:
           type: string
+          maxLength: 128
           description: Short-lived token returned with the served ad decision.
         displayed_at:
           type: string
@@ -1219,40 +1228,72 @@ components:
           type:
             - string
             - "null"
+          maxLength: 128
           description: Optional plugin-generated session identifier previously sent in the ad request.
           example: ps_01J
         player_hash:
           type: string
+          minLength: 1
+          maxLength: 128
           description: >-
             Stable hashed player identifier for the player who saw the ad. Do not send raw Minecraft
             UUIDs.
           example: 9f86d081884c7d659a2feaa0c55ad015
     ImpressionReportResponse:
       type: object
-      required:
-        - accepted
-        - duplicates
-        - status
+      required: [results]
       properties:
+        results:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/ImpressionReportAccepted"
+              - $ref: "#/components/schemas/ImpressionReportRejected"
+    ImpressionReportAccepted:
+      type: object
+      required: [report_id, status, accepted, duplicates]
+      properties:
+        report_id:
+          type: string
+        status:
+          const: queued
+          description: The report was accepted for asynchronous validation.
         accepted:
           type: integer
-          description: Number of newly accepted player impressions in this report.
-          example: 63
+          minimum: 0
+          description: Player impressions accepted when this report was first processed.
         duplicates:
           type: integer
-          description: >-
-            Players ignored because they were repeated within this batch or already reported for this
-            delivery.
-          example: 0
+          minimum: 0
+          description: Players repeated within the report or already reported for the delivery.
+    ImpressionReportRejected:
+      type: object
+      required: [report_id, status, code]
+      properties:
+        report_id:
+          type: string
         status:
+          const: rejected
+        code:
           type: string
           enum:
-            - queued
-            - held
-          description: >-
-            queued permits asynchronous validation; held stores reports for review without billing. A
-            serving resume does not clear the review hold.
-          example: queued
+            - invalid_report
+            - report_id_conflict
+            - unknown_delivery
+            - invalid_token
+            - token_expired
+            - publisher_ineligible
+            - reservation_expired
+            - reservation_exceeded
+        errors:
+          type: object
+          description: Field validation messages for invalid_report.
+          additionalProperties:
+            type: array
+            items:
+              type: string
     PublisherTrustTierFields:
       type: object
       required:

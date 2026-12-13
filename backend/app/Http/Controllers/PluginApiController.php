@@ -6,9 +6,9 @@ use App\Jobs\ValidateRawImpressionEvent;
 use App\Models\AdCreative;
 use App\Models\AdDelivery;
 use App\Models\Campaign;
+use App\Models\CountryRate;
 use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
-use App\Models\RateTier;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
 use App\Models\ServerApiToken;
@@ -22,7 +22,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class PluginApiController extends Controller
 {
@@ -141,7 +143,7 @@ class PluginApiController extends Controller
             'audiences' => ['required', 'array', 'min:1', 'max:20'],
             'audiences.*.audience_id' => ['required', 'string', 'max:128'],
             'audiences.*.country' => ['nullable', 'string', 'size:2'],
-            'audiences.*.language' => ['nullable', 'string', 'max:16'],
+            'audiences.*.language' => ['required', 'string', 'max:16'],
             'audiences.*.eligible_player_count' => ['required', 'integer', 'min:0', 'max:100000'],
             'audiences.*.players' => ['nullable', 'array', 'max:250'],
             'audiences.*.players.*.player_session_id' => ['required_with:audiences.*.players', 'string', 'max:128'],
@@ -156,7 +158,7 @@ class PluginApiController extends Controller
 
             return collect($data['audiences'])->map(function (array $audience) use ($server, $data) {
                 $country = isset($audience['country']) ? strtoupper($audience['country']) : null;
-                $language = isset($audience['language']) ? strtolower($audience['language']) : null;
+                $language = strtolower($audience['language']);
                 $eligiblePlayerCount = (int) $audience['eligible_player_count'];
 
                 $this->upsertPlayerSessions($server, $audience['players'] ?? [], $country, $language);
@@ -165,11 +167,11 @@ class PluginApiController extends Controller
                     return $this->recordNoFill($server, $data['placement'], $audience, $country, $language);
                 }
 
-                $rateTier = $this->findRateTier($country);
-                $campaign = $rateTier ? $this->findCampaign($server, $country, $language, $rateTier, $eligiblePlayerCount) : null;
+                $countryRate = CountryRate::forCountry($country);
+                $campaign = $countryRate ? $this->findCampaign($server, $country, $language, $countryRate, $eligiblePlayerCount) : null;
                 $creative = $campaign ? $this->findCreative($campaign, $language) : null;
 
-                if (! $campaign || ! $creative || ! $rateTier) {
+                if (! $campaign || ! $creative || ! $countryRate) {
                     return $this->recordNoFill($server, $data['placement'], $audience, $country, $language);
                 }
 
@@ -180,8 +182,8 @@ class PluginApiController extends Controller
                     'server_id' => $server->id,
                     'campaign_id' => $campaign->id,
                     'creative_id' => $creative->id,
-                    'rate_tier_id' => $rateTier->id,
-                    'cpm_micros' => $rateTier->cpm_micros,
+                    'country_rate_id' => $countryRate->id,
+                    'cpm_micros' => $countryRate->cpm_micros,
                     'placement' => $data['placement'],
                     'audience_country' => $country,
                     'audience_language' => $language,
@@ -234,39 +236,82 @@ class PluginApiController extends Controller
             return $this->unauthorized();
         }
 
-        $data = $request->validate([
-            'ad_delivery_id' => ['required', 'integer', 'exists:ad_deliveries,id'],
-            'impression_token' => ['required', 'string'],
+        $request->validate([
+            'deliveries' => ['required', 'array', 'list', 'min:1', 'max:20'],
+            'deliveries.*' => ['required', 'array'],
+            'deliveries.*.report_id' => ['required', 'string', 'max:128', 'distinct:strict'],
+        ]);
+
+        $reports = collect($request->input('deliveries'));
+        $playerCount = $reports->sum(fn (array $report): int => is_array($report['players'] ?? null) ? count($report['players']) : 0);
+        if ($playerCount > 500) {
+            throw ValidationException::withMessages(['deliveries' => 'A batch may contain at most 500 player records.']);
+        }
+
+        $results = $reports->map(fn (array $report): array => [
+            'report_id' => $report['report_id'],
+        ] + $this->processImpressionReport($server, $report));
+
+        if ($results->contains(fn (array $result): bool => isset($result['accepted']))) {
+            $server->update(['last_seen_at' => now()]);
+        }
+
+        return response()->json(['results' => $results]);
+    }
+
+    private function processImpressionReport(Server $server, array $report): array
+    {
+        $validator = Validator::make($report, [
+            'ad_delivery_id' => ['required', 'integer', 'min:1'],
+            'impression_token' => ['required', 'string', 'max:128'],
             'displayed_at' => ['required', 'date'],
-            'players' => ['required', 'array', 'min:1', 'max:500'],
+            'players' => ['required', 'array', 'list', 'min:1'],
+            'players.*' => ['required', 'array'],
             'players.*.player_session_id' => ['nullable', 'string', 'max:128'],
             'players.*.player_hash' => ['required', 'string', 'max:128'],
         ]);
-
-        $delivery = AdDelivery::query()
-            ->where('id', $data['ad_delivery_id'])
-            ->where('server_id', $server->id)
-            ->first();
-
-        if (! $delivery || $delivery->decision !== 'served') {
-            return response()->json(['message' => 'Unknown ad delivery.'], 404);
+        if ($validator->fails()) {
+            return ['status' => 'rejected', 'code' => 'invalid_report', 'errors' => $validator->errors()->toArray()];
         }
 
-        if (! $delivery->impression_token_hash || ! hash_equals($delivery->impression_token_hash, hash('sha256', $data['impression_token']))) {
-            return response()->json(['message' => 'Invalid impression token.'], 422);
-        }
+        $data = $validator->validated();
+        $tokenHash = hash('sha256', $data['impression_token']);
+        $payloadHash = hash('sha256', serialize([
+            (int) $data['ad_delivery_id'],
+            $tokenHash,
+            $data['displayed_at'],
+            array_map(fn (array $player): array => [$player['player_hash'], $player['player_session_id'] ?? null], $data['players']),
+        ]));
 
-        if ($delivery->expires_at && $delivery->expires_at->isPast()) {
-            return response()->json(['message' => 'Impression token has expired.'], 422);
-        }
-
-        $result = DB::transaction(function () use ($data, $server, $delivery): array {
-            User::withTrashed()->lockForUpdate()->find($server->publisherAccount->user_id);
+        return DB::transaction(function () use ($data, $report, $server, $tokenHash, $payloadHash): array {
+            $user = User::withTrashed()->lockForUpdate()->find($server->publisherAccount->user_id);
             $publisher = PublisherAccount::lockForUpdate()->findOrFail($server->publisher_account_id);
+
+            $receipt = DB::table('impression_report_receipts')->where('server_id', $server->id)->where('report_id', $report['report_id'])->first();
+            if ($receipt) {
+                return hash_equals($receipt->payload_hash, $payloadHash)
+                    ? ['status' => 'queued', 'accepted' => (int) $receipt->accepted, 'duplicates' => (int) $receipt->duplicates]
+                    : ['status' => 'rejected', 'code' => 'report_id_conflict'];
+            }
+
+            $delivery = AdDelivery::where('server_id', $server->id)->find($data['ad_delivery_id']);
+            if (! $delivery || $delivery->decision !== 'served') {
+                return ['status' => 'rejected', 'code' => 'unknown_delivery'];
+            }
+            if (! $delivery->impression_token_hash || ! hash_equals($delivery->impression_token_hash, $tokenHash)) {
+                return ['status' => 'rejected', 'code' => 'invalid_token'];
+            }
+            if ($delivery->expires_at && now()->gte($delivery->expires_at)) {
+                return ['status' => 'rejected', 'code' => 'token_expired'];
+            }
+            if (! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->serving_paused_at || $publisher->review_hold_at) {
+                return ['status' => 'rejected', 'code' => 'publisher_ineligible'];
+            }
+
             app(PublisherAllowanceService::class)->expire($publisher);
             $reservation = DB::table('publisher_delivery_reservations')->where('ad_delivery_id', $delivery->id)->lockForUpdate()->first();
-            if (! $reservation || $reservation->expired_at || now()->gte($delivery->expires_at)) {
-                return ['error' => 'Impression reservation has expired.'];
+            if (! $reservation || $reservation->expired_at || now()->gte($reservation->expires_at)) {
+                return ['status' => 'rejected', 'code' => 'reservation_expired'];
             }
             $players = collect($data['players'])->unique('player_hash');
             $existing = RawImpressionEvent::where('ad_delivery_id', $delivery->id)->whereIn('player_hash', $players->pluck('player_hash'))->pluck('player_hash')->all();
@@ -275,26 +320,38 @@ class PluginApiController extends Controller
             if ($new->count() > $reservation->authorized_count - $reservation->reported_count) {
                 app(PublisherAbuseService::class)->overreport($publisher, $reservation);
 
-                return ['error' => 'Reported players exceed this delivery reservation.'];
+                return ['status' => 'rejected', 'code' => 'reservation_exceeded'];
             }
-            $held = $publisher->review_hold_at || $publisher->serving_paused_at || $publisher->status !== 'active' || $publisher->user?->status !== 'active';
+            $sessionTokens = $new->pluck('player_session_id')->filter()->uniqueStrict();
+            $sessionIds = $sessionTokens->isEmpty() ? collect() : PlayerSession::where('server_id', $server->id)
+                ->whereIn('session_token', $sessionTokens)
+                ->pluck('id', 'session_token');
+
             foreach ($new as $player) {
-                $session = ! empty($player['player_session_id']) ? PlayerSession::where('server_id', $server->id)->where('session_token', $player['player_session_id'])->first() : null;
-                $raw = RawImpressionEvent::create(['ad_delivery_id' => $delivery->id, 'server_id' => $server->id, 'player_session_id' => $session?->id, 'player_hash' => $player['player_hash'], 'displayed_at' => $data['displayed_at'], 'received_at' => now(), 'publisher_account_id' => $publisher->id, 'publisher_reservation_id' => $reservation->id, 'publisher_held' => (bool) $held, 'validation_status' => $held ? 'review' : 'pending', 'invalid_reason' => $held ? 'publisher_review_hold' : null]);
-                if (! $held) {
-                    ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
-                }
+                $raw = RawImpressionEvent::create([
+                    'ad_delivery_id' => $delivery->id,
+                    'server_id' => $server->id,
+                    'player_session_id' => $sessionIds->get($player['player_session_id'] ?? ''),
+                    'player_hash' => $player['player_hash'],
+                    'displayed_at' => $data['displayed_at'],
+                    'received_at' => now(),
+                    'publisher_account_id' => $publisher->id,
+                    'publisher_reservation_id' => $reservation->id,
+                    'validation_status' => 'pending',
+                ]);
+                ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
             }
             app(PublisherAllowanceService::class)->consume($reservation, $new->count());
 
-            return ['accepted' => $new->count(), 'duplicates' => count($data['players']) - $new->count(), 'status' => $held ? 'held' : 'queued'];
-        }, 3);
-        if (isset($result['error'])) {
-            return response()->json(['message' => $result['error']], 422);
-        }
-        $server->update(['last_seen_at' => now()]);
+            $counts = ['accepted' => $new->count(), 'duplicates' => count($data['players']) - $new->count()];
+            DB::table('impression_report_receipts')->insert($counts + [
+                'server_id' => $server->id,
+                'report_id' => $report['report_id'],
+                'payload_hash' => $payloadHash,
+            ]);
 
-        return response()->json($result);
+            return ['status' => 'queued'] + $counts;
+        }, 3);
     }
 
     private function authenticateServer(Request $request): ?Server
@@ -358,7 +415,7 @@ class PluginApiController extends Controller
             && $publisher->user?->status === 'active';
     }
 
-    private function upsertPlayerSessions(Server $server, array $players, ?string $country, ?string $language): void
+    private function upsertPlayerSessions(Server $server, array $players, ?string $country, string $language): void
     {
         foreach ($players as $player) {
             PlayerSession::query()->updateOrCreate(
@@ -377,7 +434,7 @@ class PluginApiController extends Controller
         }
     }
 
-    private function findCampaign(Server $server, ?string $country, ?string $language, RateTier $rateTier, int $expectedImpressions): ?Campaign
+    private function findCampaign(Server $server, ?string $country, string $language, CountryRate $countryRate, int $expectedImpressions): ?Campaign
     {
         return Campaign::query()
             ->whereHas('advertiserAccount', fn ($query) => $query->where('status', 'active')
@@ -390,14 +447,7 @@ class PluginApiController extends Controller
                 $query->whereNull('ends_at')->orWhere('ends_at', '>=', now());
             })
             ->whereHas('creatives', function ($query) use ($language) {
-                $query->where('status', 'approved')->where('is_paused', false)
-                    ->where(function ($query) use ($language) {
-                        $query->whereNull('language');
-
-                        if ($language) {
-                            $query->orWhere('language', $language);
-                        }
-                    });
+                $query->where('status', 'approved')->where('is_paused', false)->where('language', $language);
             })
             ->whereHas('targets', function ($query) use ($server, $country) {
                 $query->where(function ($query) use ($country) {
@@ -416,44 +466,19 @@ class PluginApiController extends Controller
             })
             ->inRandomOrder()
             ->get()
-            ->first(fn (Campaign $campaign) => $this->campaignBudget->canServe($campaign, $rateTier->cpm_micros, $expectedImpressions));
+            ->first(fn (Campaign $campaign) => $this->campaignBudget->canServe($campaign, $countryRate->cpm_micros, $expectedImpressions));
     }
 
-    private function findRateTier(?string $country): ?RateTier
-    {
-        if ($country) {
-            $countryTier = RateTier::query()
-                ->whereHas('countries', fn ($query) => $query->where('country_code', $country))
-                ->first();
-
-            if ($countryTier) {
-                return $countryTier;
-            }
-        }
-
-        return RateTier::query()
-            ->where('is_default', true)
-            ->orderBy('sort_order')
-            ->first();
-    }
-
-    private function findCreative(Campaign $campaign, ?string $language): ?AdCreative
+    private function findCreative(Campaign $campaign, string $language): ?AdCreative
     {
         return $campaign->creatives()
             ->where('status', 'approved')
             ->where('is_paused', false)
-            ->where(function ($query) use ($language) {
-                $query->whereNull('language');
-
-                if ($language) {
-                    $query->orWhere('language', $language);
-                }
-            })
-            ->when($language, fn ($query) => $query->orderByRaw('case when language = ? then 0 else 1 end', [$language]))
+            ->where('language', $language)
             ->first();
     }
 
-    private function recordNoFill(Server $server, string $placement, array $audience, ?string $country, ?string $language, string $reason = 'no_eligible_campaign'): array
+    private function recordNoFill(Server $server, string $placement, array $audience, ?string $country, string $language, string $reason = 'no_eligible_campaign'): array
     {
         AdDelivery::query()->create([
             'server_id' => $server->id,
@@ -468,7 +493,6 @@ class PluginApiController extends Controller
         return [
             'audience_id' => $audience['audience_id'],
             'decision' => 'no_fill',
-            'retry_after_seconds' => 120,
             'reason' => $reason,
         ];
     }

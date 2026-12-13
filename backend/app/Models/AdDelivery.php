@@ -38,8 +38,8 @@ class AdDelivery extends Model
         return $this->belongsTo(AdCreative::class);
     }
 
-    public function rateTier(): BelongsTo
+    public function countryRate(): BelongsTo
     {
-        return $this->belongsTo(RateTier::class);
+        return $this->belongsTo(CountryRate::class);
     }
 }

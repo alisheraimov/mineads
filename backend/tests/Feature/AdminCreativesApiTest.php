@@ -88,11 +88,11 @@ class AdminCreativesApiTest extends TestCase
     public function test_search_scope_language_and_options_follow_selected_advertiser(): void
     {
         $first = $this->creative(['message_text' => 'Sky island offer', 'language' => 'en']);
-        $second = $this->creative(['message_text' => 'Different message', 'language' => null]);
+        $second = $this->creative(['message_text' => 'Different message', 'language' => 'pt']);
         $this->actingAs($this->admin(), 'sanctum')->getJson('/api/admin/creatives?search=CR-'.$first->id)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first->id);
         $this->getJson('/api/admin/creatives?search=Sky')->assertOk()->assertJsonCount(1, 'data');
         $this->getJson('/api/admin/creatives?search=%25')->assertOk()->assertJsonCount(0, 'data');
-        $this->getJson('/api/admin/creatives?language=none')->assertOk()->assertJsonPath('data.0.id', $second->id)->assertJsonCount(1, 'data');
+        $this->getJson('/api/admin/creatives?language=pt')->assertOk()->assertJsonPath('data.0.id', $second->id)->assertJsonCount(1, 'data');
         $uid = $first->campaign->advertiserAccount->user_id;
         $this->getJson('/api/admin/creatives?advertiser_id='.$uid.'&campaign_id='.$first->campaign_id)->assertOk()->assertJsonCount(1, 'data');
         $this->getJson('/api/admin/creatives/options?kind=campaigns&advertiser_id='.$uid)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first->campaign_id);

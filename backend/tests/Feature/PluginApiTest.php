@@ -9,10 +9,9 @@ use App\Models\AdvertiserAccount;
 use App\Models\AdvertiserLedgerEntry;
 use App\Models\Campaign;
 use App\Models\CampaignTarget;
+use App\Models\CountryRate;
 use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
-use App\Models\RateTier;
-use App\Models\RateTierCountry;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
 use App\Models\ServerHeartbeat;
@@ -31,12 +30,10 @@ class PluginApiTest extends TestCase
     #[TestWith(['en', 'en', 'US', 'survival', true])]
     #[TestWith(['pt', 'pt', 'US', 'survival', true])]
     #[TestWith(['pt', 'en', 'US', 'survival', false])]
-    #[TestWith([null, 'en', 'US', 'survival', false])]
-    #[TestWith(['pt', null, 'US', 'survival', true])]
-    #[TestWith([null, null, 'US', 'survival', true])]
+    #[TestWith(['EN', 'en', 'US', 'survival', true])]
     #[TestWith(['en', 'en', 'BR', 'survival', false])]
     #[TestWith(['en', 'en', 'US', 'skyblock', false])]
-    public function test_serving_matches_creative_language_and_campaign_country_and_category(?string $audienceLanguage, ?string $creativeLanguage, string $country, string $category, bool $served): void
+    public function test_serving_matches_creative_language_and_campaign_country_and_category(string $audienceLanguage, string $creativeLanguage, string $country, string $category, bool $served): void
     {
         [$apiToken] = $this->activatedServer();
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
@@ -44,7 +41,7 @@ class PluginApiTest extends TestCase
         $campaign->targets()->update(['server_category' => $category]);
         $creative = $this->approvedCreative($campaign);
         $creative->update(['language' => $creativeLanguage]);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
 
         $response = $this->postJson('/api/plugin/v1/ads/request', [
@@ -58,17 +55,31 @@ class PluginApiTest extends TestCase
         }
     }
 
-    public function test_one_campaign_serves_multiple_creative_languages_and_prefers_exact_matches_over_fallback(): void
+    #[TestWith([[]])]
+    #[TestWith([['language' => null]])]
+    public function test_ad_request_requires_an_audience_language(array $language): void
+    {
+        [$apiToken] = $this->activatedServer();
+
+        $this->postJson('/api/plugin/v1/ads/request', [
+            'placement' => 'chat',
+            'audiences' => [['audience_id' => 'aud', 'eligible_player_count' => 1, ...$language]],
+        ], ['Authorization' => 'Bearer '.$apiToken])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('audiences.0.language');
+
+        $this->assertDatabaseCount('ad_deliveries', 0);
+    }
+
+    public function test_one_campaign_serves_creatives_in_multiple_languages(): void
     {
         [$apiToken] = $this->activatedServer();
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
-        $fallback = $this->approvedCreative($campaign);
-        $fallback->update(['language' => null]);
         $english = $this->approvedCreative($campaign);
         $portuguese = $this->approvedCreative($campaign);
         $portuguese->update(['language' => 'pt']);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
 
         $this->postJson('/api/plugin/v1/ads/request', [
@@ -79,7 +90,7 @@ class PluginApiTest extends TestCase
         ], ['Authorization' => 'Bearer '.$apiToken])->assertOk()
             ->assertJsonPath('decisions.0.creative_id', $english->id)
             ->assertJsonPath('decisions.1.creative_id', $portuguese->id)
-            ->assertJsonPath('decisions.2.creative_id', $fallback->id);
+            ->assertJsonPath('decisions.2.decision', 'no_fill');
     }
 
     public function test_plugin_can_activate_heartbeat_request_ads_and_report_impressions(): void
@@ -123,22 +134,8 @@ class PluginApiTest extends TestCase
             'country_code' => 'US',
             'server_category' => 'survival',
         ]);
-        $rateTier = RateTier::factory()->create([
-            'name' => 'Tier 1',
-            'cpm_micros' => 3000000,
-            'is_default' => false,
-            'sort_order' => 10,
-        ]);
-        RateTierCountry::factory()->create([
-            'rate_tier_id' => $rateTier->id,
-            'country_code' => 'US',
-        ]);
-        RateTier::factory()->create([
-            'name' => 'Rest of World',
-            'cpm_micros' => 750000,
-            'is_default' => true,
-            'sort_order' => 99,
-        ]);
+        $countryRate = $this->usCountryRate();
+        CountryRate::factory()->create(['country_code' => null, 'cpm_micros' => 750000]);
 
         $activation = $this->postJson('/api/plugin/v1/activate', [
             'setup_token' => $setupToken,
@@ -196,7 +193,8 @@ class PluginApiTest extends TestCase
         $this->get($clickUrl, ['User-Agent' => 'Mozilla/5.0'])->assertRedirect('https://example.com/original');
         $this->assertDatabaseHas('raw_click_events', ['ad_delivery_id' => $deliveryId, 'is_unique' => true]);
 
-        $this->postJson('/api/plugin/v1/impressions', [
+        $this->postJson('/api/plugin/v1/impressions', ['deliveries' => [[
+            'report_id' => 'report-two-players',
             'ad_delivery_id' => $deliveryId,
             'impression_token' => $impressionToken,
             'displayed_at' => now()->toISOString(),
@@ -204,12 +202,12 @@ class PluginApiTest extends TestCase
                 ['player_session_id' => 'ps_one', 'player_hash' => hash('sha256', 'player-one')],
                 ['player_session_id' => 'ps_two', 'player_hash' => hash('sha256', 'player-two')],
             ],
-        ], [
+        ]]], [
             'Authorization' => 'Bearer '.$apiToken,
         ])->assertOk()
-            ->assertJsonPath('accepted', 2)
-            ->assertJsonPath('duplicates', 0)
-            ->assertJsonPath('status', 'queued');
+            ->assertJsonPath('results.0.accepted', 2)
+            ->assertJsonPath('results.0.duplicates', 0)
+            ->assertJsonPath('results.0.status', 'queued');
 
         $this->validatePendingImpressions();
 
@@ -224,7 +222,7 @@ class PluginApiTest extends TestCase
         ]);
         $this->assertDatabaseHas('ad_deliveries', [
             'id' => $deliveryId,
-            'rate_tier_id' => $rateTier->id,
+            'country_rate_id' => $countryRate->id,
             'cpm_micros' => 3000000,
         ]);
         $this->assertDatabaseHas('validated_impressions', [
@@ -273,15 +271,7 @@ class PluginApiTest extends TestCase
             'country_code' => 'US',
             'server_category' => 'survival',
         ]);
-        $rateTier = RateTier::factory()->create([
-            'name' => 'Tier 1',
-            'cpm_micros' => 3000000,
-            'is_default' => true,
-        ]);
-        RateTierCountry::factory()->create([
-            'rate_tier_id' => $rateTier->id,
-            'country_code' => 'US',
-        ]);
+        $this->usCountryRate();
 
         $activation = $this->postJson('/api/plugin/v1/activate', [
             'setup_token' => $setupToken,
@@ -306,18 +296,19 @@ class PluginApiTest extends TestCase
         $deliveryId = $adRequest->json('decisions.0.ad_delivery_id');
         $impressionToken = $adRequest->json('decisions.0.tracking.impression_token');
 
-        $this->postJson('/api/plugin/v1/impressions', [
+        $this->postJson('/api/plugin/v1/impressions', ['deliveries' => [[
+            'report_id' => 'report-without-heartbeat',
             'ad_delivery_id' => $deliveryId,
             'impression_token' => $impressionToken,
             'displayed_at' => now()->toISOString(),
             'players' => [
                 ['player_hash' => hash('sha256', 'player-without-heartbeat')],
             ],
-        ], [
+        ]]], [
             'Authorization' => 'Bearer '.$apiToken,
         ])->assertOk()
-            ->assertJsonPath('accepted', 1)
-            ->assertJsonPath('status', 'queued');
+            ->assertJsonPath('results.0.accepted', 1)
+            ->assertJsonPath('results.0.status', 'queued');
 
         $this->validatePendingImpressions();
 
@@ -340,7 +331,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create();
         $campaign = $this->targetedCampaign($advertiser);
         $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create([
             'advertiser_account_id' => $advertiser->id,
             'campaign_id' => null,
@@ -410,7 +401,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
         $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
 
         $this->postJson('/api/plugin/v1/ads/request', [
             'placement' => 'chat',
@@ -445,7 +436,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
         $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
         $payload = ['placement' => 'chat', 'audiences' => [['audience_id' => 'aud', 'country' => 'US', 'language' => 'en', 'eligible_player_count' => 1]]];
         $headers = ['Authorization' => 'Bearer '.$token];
@@ -472,7 +463,7 @@ class PluginApiTest extends TestCase
             'total_budget_micros' => 10000000,
         ]);
         $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create([
             'advertiser_account_id' => $advertiser->id,
             'campaign_id' => null,
@@ -505,7 +496,7 @@ class PluginApiTest extends TestCase
             'total_budget_micros' => 3000,
         ]);
         $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create([
             'advertiser_account_id' => $advertiser->id,
             'campaign_id' => null,
@@ -537,17 +528,18 @@ class PluginApiTest extends TestCase
             'amount_micros' => -3000,
         ]);
 
-        $this->postJson('/api/plugin/v1/impressions', [
+        $this->postJson('/api/plugin/v1/impressions', ['deliveries' => [[
+            'report_id' => 'report-after-budget-spent',
             'ad_delivery_id' => $adRequest->json('decisions.0.ad_delivery_id'),
             'impression_token' => $adRequest->json('decisions.0.tracking.impression_token'),
             'displayed_at' => now()->toISOString(),
             'players' => [
                 ['player_hash' => hash('sha256', 'player-after-budget-spent')],
             ],
-        ], [
+        ]]], [
             'Authorization' => 'Bearer '.$apiToken,
         ])->assertOk()
-            ->assertJsonPath('accepted', 1);
+            ->assertJsonPath('results.0.accepted', 1);
 
         $this->validatePendingImpressions();
 
@@ -659,7 +651,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
         $creative = $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
         $payload = ['placement' => 'chat', 'audiences' => [['audience_id' => 'aud', 'country' => 'US', 'language' => 'en', 'eligible_player_count' => 1]]];
         $headers = ['Authorization' => 'Bearer '.$token];
@@ -713,7 +705,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
         $creative = $this->approvedCreative($campaign);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
         $payload = ['placement' => 'chat', 'audiences' => [['audience_id' => 'aud', 'country' => 'US', 'language' => 'en', 'eligible_player_count' => 1]]];
         $headers = ['Authorization' => 'Bearer '.$token];
@@ -733,7 +725,7 @@ class PluginApiTest extends TestCase
         $advertiser = AdvertiserAccount::factory()->create(['user_id' => User::factory()->create(['role' => 'advertiser'])->id]);
         $campaign = $this->targetedCampaign($advertiser);
         $this->approvedCreative($campaign)->update(['click_url' => null]);
-        $this->usRateTier();
+        $this->usCountryRate();
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $advertiser->id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 10000000]);
 
         $response = $this->postJson('/api/plugin/v1/ads/request', [
@@ -806,20 +798,9 @@ class PluginApiTest extends TestCase
         ]);
     }
 
-    private function usRateTier(): RateTier
+    private function usCountryRate(): CountryRate
     {
-        $rateTier = RateTier::factory()->create([
-            'name' => 'Tier 1',
-            'cpm_micros' => 3000000,
-            'is_default' => true,
-        ]);
-
-        RateTierCountry::factory()->create([
-            'rate_tier_id' => $rateTier->id,
-            'country_code' => 'US',
-        ]);
-
-        return $rateTier;
+        return CountryRate::factory()->create(['country_code' => 'US', 'cpm_micros' => 3000000]);
     }
 
     private function validatePendingImpressions(): void

@@ -7,7 +7,7 @@ use App\Models\AdvertiserAccount;
 use App\Models\AdvertiserLedgerEntry;
 use App\Models\Campaign;
 use App\Models\CampaignTarget;
-use App\Models\RateTier;
+use App\Models\CountryRate;
 use App\Models\Server;
 use App\Models\ServerApiToken;
 use App\Models\User;
@@ -184,7 +184,7 @@ class AdvertiserCreativeApiTest extends TestCase
         $campaign->update(['starts_at' => now()->subDay(), 'ends_at' => now()->addDay()]);
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $campaign->advertiser_account_id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 100000000]);
         CampaignTarget::factory()->create(['campaign_id' => $campaign->id, 'country_code' => 'US', 'server_category' => 'survival']);
-        RateTier::factory()->create(['is_default' => true]);
+        CountryRate::factory()->create(['country_code' => null]);
         $server = Server::factory()->create(['category' => 'survival', 'status' => 'active']);
         ServerApiToken::factory()->create(['server_id' => $server->id, 'token_hash' => hash('sha256', 'creative-serving-test')]);
         $paused = AdCreative::factory()->create(['campaign_id' => $campaign->id, 'language' => 'en', 'status' => 'approved', 'is_paused' => true]);

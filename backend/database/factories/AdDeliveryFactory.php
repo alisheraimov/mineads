@@ -4,7 +4,7 @@ namespace Database\Factories;
 
 use App\Models\AdCreative;
 use App\Models\Campaign;
-use App\Models\RateTier;
+use App\Models\CountryRate;
 use App\Models\Server;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
@@ -18,7 +18,7 @@ class AdDeliveryFactory extends Factory
             'server_id' => Server::factory(),
             'campaign_id' => Campaign::factory(),
             'creative_id' => AdCreative::factory(),
-            'rate_tier_id' => RateTier::factory(),
+            'country_rate_id' => CountryRate::factory(),
             'cpm_micros' => 2000000,
             'placement' => 'chat',
             'audience_country' => fake()->randomElement(['US', 'BR', 'DE', 'GB']),

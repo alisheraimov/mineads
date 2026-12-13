@@ -7,11 +7,11 @@ use App\Models\AdCreative;
 use App\Models\AdDelivery;
 use App\Models\AdvertiserLedgerEntry;
 use App\Models\Campaign;
+use App\Models\CountryRate;
 use App\Models\Payout;
 use App\Models\PublisherAccount;
 use App\Models\PublisherLedgerEntry;
 use App\Models\PublisherTrustTier;
-use App\Models\RateTier;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
 use App\Models\ServerApiToken;
@@ -26,7 +26,10 @@ use Database\Seeders\AdminPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PDOException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class PublisherAllowancesTest extends TestCase
@@ -40,15 +43,15 @@ class PublisherAllowancesTest extends TestCase
         Queue::fake();
     }
 
-    private function delivery(?PublisherAccount $publisher = null, int $count = 4): AdDelivery
+    private function delivery(?PublisherAccount $publisher = null, int $count = 4, ?Server $server = null): AdDelivery
     {
-        $server = Server::factory()->create($publisher ? ['publisher_account_id' => $publisher->id] : []);
+        $server ??= Server::factory()->create($publisher ? ['publisher_account_id' => $publisher->id] : []);
         $campaign = Campaign::factory()->create(['status' => 'active', 'starts_at' => now()->subDay(), 'ends_at' => now()->addDay()]);
         $creative = AdCreative::factory()->create(['campaign_id' => $campaign->id, 'status' => 'approved']);
         AdvertiserLedgerEntry::factory()->create(['advertiser_account_id' => $campaign->advertiser_account_id, 'campaign_id' => null, 'type' => 'deposit', 'amount_micros' => 1000000000]);
         ServerHeartbeat::factory()->create(['server_id' => $server->id, 'received_at' => now(), 'online_players' => max(10, $count)]);
 
-        return AdDelivery::factory()->create(['server_id' => $server->id, 'campaign_id' => $campaign->id, 'creative_id' => $creative->id, 'requested_player_count' => $count, 'requested_at' => now(), 'expires_at' => now()->addMinutes(5), 'impression_token_hash' => hash('sha256', 'report-token-'.$server->id), 'cpm_micros' => 2000000]);
+        return AdDelivery::factory()->create(['server_id' => $server->id, 'campaign_id' => $campaign->id, 'creative_id' => $creative->id, 'requested_player_count' => $count, 'requested_at' => now(), 'expires_at' => now()->addMinutes(5), 'impression_token_hash' => hash('sha256', 'report-token-'.$campaign->id), 'cpm_micros' => 2000000]);
     }
 
     private function reserve(AdDelivery $d): ?int
@@ -58,10 +61,26 @@ class PublisherAllowancesTest extends TestCase
 
     private function report(AdDelivery $d, array $hashes): TestResponse
     {
-        $token = 'server-'.$d->server_id;
-        ServerApiToken::firstOrCreate(['token_hash' => hash('sha256', $token)], ['server_id' => $d->server_id, 'name' => 'test']);
+        return $this->reportBatch($d->server, [$this->reportItem($d, $hashes, (string) Str::uuid())]);
+    }
 
-        return $this->postJson('/api/plugin/v1/impressions', ['ad_delivery_id' => $d->id, 'impression_token' => 'report-token-'.$d->server_id, 'displayed_at' => $d->requested_at->toISOString(), 'players' => array_map(fn ($hash) => ['player_hash' => $hash], $hashes)], ['Authorization' => 'Bearer '.$token]);
+    private function reportItem(AdDelivery $delivery, array $hashes, string $reportId): array
+    {
+        return [
+            'report_id' => $reportId,
+            'ad_delivery_id' => $delivery->id,
+            'impression_token' => 'report-token-'.$delivery->campaign_id,
+            'displayed_at' => $delivery->requested_at->toISOString(),
+            'players' => array_map(fn ($hash) => ['player_hash' => $hash], $hashes),
+        ];
+    }
+
+    private function reportBatch(Server $server, array $reports): TestResponse
+    {
+        $token = 'server-'.$server->id;
+        ServerApiToken::firstOrCreate(['token_hash' => hash('sha256', $token)], ['server_id' => $server->id, 'name' => 'test']);
+
+        return $this->postJson('/api/plugin/v1/impressions', ['deliveries' => $reports], ['Authorization' => 'Bearer '.$token]);
     }
 
     private function admin(string $role = 'admin-owner'): User
@@ -85,7 +104,7 @@ class PublisherAllowancesTest extends TestCase
         $campaign = $d->campaign;
         $campaign->targets()->create(['country_code' => null, 'server_category' => null]);
         AdCreative::whereKey($d->creative_id)->update(['language' => 'en']);
-        RateTier::factory()->create(['is_default' => true, 'cpm_micros' => 2000000]);
+        CountryRate::factory()->create(['country_code' => null, 'cpm_micros' => 2000000]);
         $token = 'request-token';
         ServerApiToken::create(['server_id' => $d->server_id, 'name' => 'test', 'token_hash' => hash('sha256', $token)]);
         $headers = ['Authorization' => 'Bearer '.$token];
@@ -102,16 +121,150 @@ class PublisherAllowancesTest extends TestCase
         $d = $this->delivery(count: 4);
         $p = $d->server->publisherAccount;
         $this->assertNotNull($this->reserve($d));
-        $this->report($d, ['a', 'b', 'b'])->assertOk()->assertJsonPath('accepted', 2)->assertJsonPath('duplicates', 1);
-        $this->report($d, ['a', 'b'])->assertOk()->assertJsonPath('accepted', 0)->assertJsonPath('duplicates', 2);
+        $this->report($d, ['a', 'b', 'b'])->assertOk()->assertJsonPath('results.0.accepted', 2)->assertJsonPath('results.0.duplicates', 1);
+        $this->report($d, ['a', 'b'])->assertOk()->assertJsonPath('results.0.accepted', 0)->assertJsonPath('results.0.duplicates', 2);
         $this->assertNull($this->reserve($this->delivery($p, 2)));
         $this->travel(5)->minutes();
         $summary = app(PublisherAllowanceService::class)->summary($p);
         $this->assertSame(2, $summary['usage']['hour']['used']);
         $this->assertSame(0, $summary['usage']['hour']['reserved']);
         $this->assertSame(4000, $summary['financial']['outstanding']);
-        $this->report($d, ['c'])->assertUnprocessable();
+        $this->report($d, ['c'])->assertOk()->assertJsonPath('results.0.code', 'token_expired');
         $this->assertNotNull($this->reserve($this->delivery($p, 3)));
+    }
+
+    public function test_impression_batch_processes_each_report_independently_in_request_order(): void
+    {
+        $first = $this->delivery(count: 1);
+        $second = $this->delivery(count: 2, server: $first->server);
+        $foreign = $this->delivery(count: 1);
+        $this->reserve($first);
+        $this->reserve($second);
+        $this->reserve($foreign);
+
+        $this->reportBatch($first->server, [
+            $this->reportItem($first, ['a', 'b'], 'over-capacity'),
+            $this->reportItem($second, ['a', 'a'], 'accepted-second'),
+            ['report_id' => 'invalid'],
+            $this->reportItem($foreign, ['a'], 'foreign-delivery'),
+            $this->reportItem($first, ['c'], 'accepted-first'),
+        ])->assertOk()
+            ->assertJsonPath('results.0.code', 'reservation_exceeded')
+            ->assertJsonPath('results.1.report_id', 'accepted-second')
+            ->assertJsonPath('results.1.status', 'queued')
+            ->assertJsonPath('results.1.accepted', 1)
+            ->assertJsonPath('results.1.duplicates', 1)
+            ->assertJsonPath('results.2.code', 'invalid_report')
+            ->assertJsonPath('results.3.code', 'unknown_delivery')
+            ->assertJsonPath('results.4.report_id', 'accepted-first')
+            ->assertJsonPath('results.4.accepted', 1);
+
+        $this->assertDatabaseCount('raw_impression_events', 2);
+        $this->assertDatabaseCount('impression_report_receipts', 2);
+        $this->assertDatabaseHas('publisher_delivery_reservations', ['ad_delivery_id' => $first->id, 'reported_count' => 1]);
+        $this->assertDatabaseHas('publisher_delivery_reservations', ['ad_delivery_id' => $second->id, 'reported_count' => 1]);
+    }
+
+    public function test_identical_report_replays_its_receipt_after_expiry(): void
+    {
+        $delivery = $this->delivery();
+        $this->reserve($delivery);
+        $report = $this->reportItem($delivery, ['a'], 'report-a');
+        $original = $this->reportBatch($delivery->server, [$report])->assertOk()->assertJsonPath('results.0.accepted', 1);
+
+        $this->travel(6)->minutes();
+
+        $this->reportBatch($delivery->server, [$report])->assertOk()->assertExactJson($original->json());
+        $this->reportBatch($delivery->server, [
+            $this->reportItem($delivery, ['b'], 'report-a'),
+            $this->reportItem($delivery, ['b'], 'report-b'),
+        ])->assertOk()
+            ->assertJsonPath('results.0.code', 'report_id_conflict')
+            ->assertJsonPath('results.1.code', 'token_expired');
+
+        $this->assertDatabaseCount('raw_impression_events', 1);
+        $this->assertDatabaseHas('publisher_delivery_reservations', ['ad_delivery_id' => $delivery->id, 'reported_count' => 1]);
+    }
+
+    public function test_impression_batch_can_be_retried_after_a_partial_server_failure(): void
+    {
+        $first = $this->delivery(count: 1);
+        $second = $this->delivery(count: 1, server: $first->server);
+        $this->reserve($first);
+        $this->reserve($second);
+
+        $busy = true;
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use (&$busy): void {
+            if ($busy && str_starts_with($sql, 'insert into "impression_report_receipts"') && in_array('retry-me', $bindings, true)) {
+                $busy = false;
+
+                throw new class('canceling statement due to lock timeout') extends PDOException
+                {
+                    public function __construct(string $message)
+                    {
+                        parent::__construct($message);
+                        $this->code = '55P03';
+                    }
+                };
+            }
+        });
+
+        $batch = [$this->reportItem($first, ['a'], 'accept-me'), $this->reportItem($second, ['b'], 'retry-me')];
+        $this->reportBatch($first->server, $batch)->assertInternalServerError();
+
+        $this->assertDatabaseHas('raw_impression_events', ['ad_delivery_id' => $first->id]);
+        $this->assertDatabaseMissing('raw_impression_events', ['ad_delivery_id' => $second->id]);
+        $this->assertDatabaseHas('publisher_delivery_reservations', ['ad_delivery_id' => $second->id, 'reported_count' => 0]);
+
+        $this->reportBatch($first->server, $batch)->assertOk()
+            ->assertJsonPath('results.0.status', 'queued')
+            ->assertJsonPath('results.0.accepted', 1)
+            ->assertJsonPath('results.0.duplicates', 0)
+            ->assertJsonPath('results.1.status', 'queued')
+            ->assertJsonPath('results.1.accepted', 1);
+        $this->assertDatabaseCount('raw_impression_events', 2);
+    }
+
+    #[TestWith(['publisher_inactive'])]
+    #[TestWith(['user_inactive'])]
+    #[TestWith(['serving_paused'])]
+    #[TestWith(['review_hold'])]
+    public function test_impression_report_rejects_ineligible_publishers_without_consuming_slots(string $restriction): void
+    {
+        $delivery = $this->delivery(count: 1);
+        $this->reserve($delivery);
+        $publisher = $delivery->server->publisherAccount;
+        $outstanding = $publisher->outstanding_charge_micros;
+
+        match ($restriction) {
+            'publisher_inactive' => $publisher->update(['status' => 'suspended']),
+            'user_inactive' => $publisher->user->update(['status' => 'suspended']),
+            'serving_paused' => $publisher->update(['serving_paused_at' => now()]),
+            'review_hold' => $publisher->update(['review_hold_at' => now()]),
+        };
+
+        $this->report($delivery, ['a'])->assertOk()
+            ->assertJsonPath('results.0.status', 'rejected')
+            ->assertJsonPath('results.0.code', 'publisher_ineligible');
+
+        $this->assertDatabaseCount('raw_impression_events', 0);
+        $this->assertDatabaseCount('impression_report_receipts', 0);
+        $this->assertDatabaseHas('publisher_delivery_reservations', ['ad_delivery_id' => $delivery->id, 'reported_count' => 0]);
+        $this->assertSame($outstanding, $publisher->fresh()->outstanding_charge_micros);
+    }
+
+    public function test_impression_batch_rejects_duplicate_report_ids_and_excess_total_players(): void
+    {
+        $delivery = $this->delivery();
+        $this->reserve($delivery);
+        $report = $this->reportItem($delivery, ['a'], 'report-a');
+        $this->reportBatch($delivery->server, [$report, $report])->assertUnprocessable();
+        $this->reportBatch($delivery->server, [
+            $report,
+            $this->reportItem($delivery, array_fill(0, 500, 'a'), 'report-b'),
+        ])->assertUnprocessable();
+
+        $this->assertDatabaseCount('raw_impression_events', 0);
     }
 
     public function test_outstanding_financial_reservations_survive_midnight_and_billing_is_idempotent(): void
@@ -136,20 +289,23 @@ class PublisherAllowancesTest extends TestCase
 
     public function test_abuse_pause_requires_distinct_deliveries_and_hold_survives_serving_resume(): void
     {
-        $d = $this->delivery(count: 1);
+        $d = $this->delivery(count: 2);
         $p = $d->server->publisherAccount;
         $this->reserve($d);
+        $acceptedReport = $this->reportItem($d, ['a'], 'accepted-before-pause');
+        $original = $this->reportBatch($d->server, [$acceptedReport])->assertOk()->assertJsonPath('results.0.status', 'queued');
         for ($i = 0; $i < 3; $i++) {
-            $this->report($d, ['a', 'b'])->assertUnprocessable();
+            $this->report($d, ['b', 'c'])->assertOk()->assertJsonPath('results.0.code', 'reservation_exceeded');
         }
         $this->assertNull($p->fresh()->serving_paused_at);
         foreach (range(1, 2) as $i) {
             $other = $this->delivery($p, 1);
             $this->reserve($other);
-            $this->report($other, ['a', 'b'])->assertUnprocessable();
+            $this->report($other, ['a', 'b'])->assertOk()->assertJsonPath('results.0.code', 'reservation_exceeded');
         }
         $this->assertNotNull($p->fresh()->review_hold_at);
-        $this->report($d, ['a'])->assertOk()->assertJsonPath('status', 'held');
+        $this->report($d, ['b'])->assertOk()->assertJsonPath('results.0.code', 'publisher_ineligible');
+        $this->reportBatch($d->server, [$acceptedReport])->assertOk()->assertExactJson($original->json());
         $raw = RawImpressionEvent::first();
         app(ImpressionValidationService::class)->validate($raw->id);
         $this->assertDatabaseCount('validated_impressions', 0);
@@ -157,6 +313,7 @@ class PublisherAllowancesTest extends TestCase
         $this->trustAction($p, 'resume')->assertOk();
         $this->assertNull($p->fresh()->serving_paused_at);
         $this->assertNotNull($p->fresh()->review_hold_at);
+        $this->report($d, ['b'])->assertOk()->assertJsonPath('results.0.code', 'publisher_ineligible');
         $this->trustAction($p, 'clear')->assertOk();
         app(ImpressionValidationService::class)->validate($raw->id);
         $this->assertDatabaseCount('validated_impressions', 1);
