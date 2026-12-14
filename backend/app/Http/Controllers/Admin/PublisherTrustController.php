@@ -21,6 +21,9 @@ class PublisherTrustController extends Controller
         abort_unless($request->user()->adminCan('admin.servers.manage'), 403);
         $p = PublisherAccount::where('user_id', $id)->firstOrFail();
         $data = [...$allowances->summary($p), 'evidence' => $p->pause_evidence];
+        $data['held_report_count'] = $p->paused_at
+            ? RawImpressionEvent::where('publisher_account_id', $p->id)->whereIn('validation_status', ['pending', 'review'])->count()
+            : 0;
         if (! $request->user()->adminCan('admin.finance.view')) {
             unset($data['financial']);
         }

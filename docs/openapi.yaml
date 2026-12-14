@@ -1553,7 +1553,12 @@ components:
         - type: object
           required:
             - evidence
+            - held_report_count
           properties:
+            held_report_count:
+              type: integer
+              minimum: 0
+              description: Reports awaiting validation or rejection during the current publisher pause.
             evidence:
               type:
                 - object

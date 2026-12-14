@@ -2,5 +2,6 @@
 .idea
 .phpunit.cache
 .phpunit.result.cache
+public/storage
 storage/logs/*.log
 vendor

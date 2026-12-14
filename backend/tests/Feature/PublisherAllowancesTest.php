@@ -413,7 +413,7 @@ class PublisherAllowancesTest extends TestCase
         $this->reserve($d);
         $this->report($d, ['a']);
         $this->actingAs($this->admin(), 'sanctum');
-        $this->trustAction($p, 'pause')->assertOk();
+        $this->trustAction($p, 'pause')->assertOk()->assertJsonPath('data.held_report_count', 1);
         $this->assertNull($this->reserve($this->delivery($p, 1)));
         $this->trustAction($p, 'reject_held')->assertOk();
         $this->trustAction($p, 'resume')->assertConflict();
@@ -421,6 +421,7 @@ class PublisherAllowancesTest extends TestCase
         $this->artisan('publishers:maintain-allowances')->assertSuccessful();
         $this->artisan('publishers:maintain-allowances')->assertSuccessful();
         $this->assertSame('publisher_abuse_confirmed', RawImpressionEvent::first()->invalid_reason);
+        $this->getJson('/api/admin/publishers/'.$p->user_id.'/trust')->assertOk()->assertJsonPath('data.held_report_count', 0);
         $this->assertSame(0, $p->fresh()->outstanding_charge_micros);
         $this->assertNotNull($p->fresh()->paused_at);
         $this->trustAction($p, 'resume')->assertOk();

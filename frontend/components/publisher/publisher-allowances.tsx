@@ -77,17 +77,17 @@ function AllowanceBar({ label, limit, used, reserved, remaining, format = number
   </Popover>;
 }
 
-export function PublisherAllowances({ trust }: { trust: PublisherTrust }) {
+export function PublisherAllowances({ trust, adminActions }: { trust: PublisherTrust; adminActions?: React.ReactNode }) {
   const now = useSyncExternalStore<number | null>(subscribeToClock, () => Math.floor(Date.now() / 60_000) * 60_000, () => null);
   const financial = trust.financial;
 
   return <section aria-label="Publisher allowances" className="space-y-5 rounded-lg border bg-card p-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">Ad allowance</h2><Badge variant="secondary">{trust.tier?.name ?? "Tier unavailable"}</Badge></div>
-      <span className="text-xs text-muted-foreground">{trust.paused_at ? "Publisher paused" : "Across all servers"}</span>
+      {adminActions ?? <span className="text-xs text-muted-foreground">{trust.paused_at ? "Publisher paused" : "Across all servers"}</span>}
     </div>
     {!trust.tier && <p role="alert" className="text-sm text-destructive">Ad delivery is unavailable. Contact support.</p>}
-    {trust.paused_at && <p role="status" className="text-sm">Ad delivery, impression reporting, earnings settlement and payouts are paused across all servers.</p>}
+    {!adminActions && trust.paused_at && <p role="status" className="text-sm">Ad delivery, impression reporting, earnings settlement and payouts are paused across all servers.</p>}
     <div className="grid gap-6 sm:grid-cols-2 sm:gap-8">
       {(["hour", "day"] as const).map(kind => {
         const usage = trust.usage[kind];
