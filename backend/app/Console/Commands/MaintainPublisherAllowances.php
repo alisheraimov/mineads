@@ -27,32 +27,11 @@ class MaintainPublisherAllowances extends Command
                 }, 3);
             }
         }, 'publisher_account_id');
-        RawImpressionEvent::whereNotNull('publisher_account_id')->where(function ($q): void {
-            $q->where(function ($q): void {
-                $q->where('validation_status', 'pending')->whereIn('publisher_account_id', PublisherAccount::select('id')->whereNull('paused_at')->whereRelation('user', 'status', 'active'));
-            })->orWhere(function ($q): void {
-                $q->whereIn('validation_status', ['pending', 'review'])->whereIn('publisher_account_id', PublisherAccount::select('id')->where('pause_evidence->reject_held', true));
-            });
-        })->orderBy('id')->chunkById(200, function ($rows) use ($allowances): void {
-            foreach ($rows as $row) {
-                DB::transaction(function () use ($row, $allowances): void {
-                    $p = PublisherAccount::lockForUpdate()->find($row->publisher_account_id);
-                    $raw = RawImpressionEvent::lockForUpdate()->find($row->id);
-                    if (! $p || ! $raw || ! in_array($raw->validation_status, ['pending', 'review'], true)) {
-                        return;
-                    }
-                    if (($p->pause_evidence['reject_held'] ?? false) && ($raw->publisher_held || $p->paused_at)) {
-                        $raw->update(['validation_status' => 'invalid', 'invalid_reason' => 'publisher_abuse_confirmed', 'validated_at' => now(), 'publisher_held' => false]);
-                        $allowances->settle($p, $raw, false);
-
-                        return;
-                    }
-                    if ($raw->validation_status === 'pending' && ! $p->paused_at && $p->user?->status === 'active') {
-                        ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
-                    }
-                }, 3);
-            }
-        });
+        RawImpressionEvent::where('validation_status', 'pending')
+            ->whereIn('publisher_account_id', PublisherAccount::select('id')->whereRelation('user', 'status', 'active'))
+            ->select('id')->eachById(function (RawImpressionEvent $raw): void {
+                ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
+            }, 200);
 
         return self::SUCCESS;
     }

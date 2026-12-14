@@ -59,11 +59,6 @@ class ImpressionValidationService
                 // Maintenance retries pending reports once the user is active again.
                 return;
             }
-            if ($publisher->paused_at || $raw->publisher_held) {
-                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused']);
-
-                return;
-            }
             $decision = $this->decide($raw, $delivery, $server);
             if (! $raw->publisher_reservation_id && $decision['status'] === 'valid') {
                 $decision = $this->invalid('missing_publisher_reservation');
@@ -77,11 +72,6 @@ class ImpressionValidationService
             ]);
 
             app(PublisherAbuseService::class)->evaluate($publisher);
-            if ($decision['status'] === 'valid' && $publisher->paused_at) {
-                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused', 'validated_at' => null]);
-
-                return;
-            }
             app(PublisherAllowanceService::class)->settle($publisher, $raw, $decision['status'] === 'valid');
             if ($decision['status'] !== 'valid' || ! $delivery || ! $server) {
                 return;
@@ -195,7 +185,7 @@ class ImpressionValidationService
         return RawImpressionEvent::query()
             ->where('ad_delivery_id', $raw->ad_delivery_id)
             ->where(function ($query) {
-                $query->whereIn('validation_status', ['pending', 'valid', 'review'])
+                $query->whereIn('validation_status', ['pending', 'valid'])
                     ->orWhere(function ($query) {
                         $query->where('validation_status', 'invalid')
                             ->whereIn('invalid_reason', [
@@ -221,7 +211,7 @@ class ImpressionValidationService
 
     private function billValidatedImpression(RawImpressionEvent $raw, AdDelivery $delivery, Server $server): void
     {
-        if (ValidatedImpression::query()->where('raw_impression_event_id', $raw->id)->exists()) {
+        if (ValidatedImpression::withoutGlobalScope('unreversed')->where('raw_impression_event_id', $raw->id)->exists()) {
             return;
         }
 

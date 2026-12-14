@@ -20,7 +20,7 @@ tags:
   - name: Publisher Portal
     description: Publisher dashboard, earnings and shared delivery allowances.
   - name: Publisher Trust
-    description: Admin-managed publisher tiers, assignment and traffic review.
+    description: Admin-managed publisher tiers, assignment and traffic controls.
   - name: Admin Finance
     description: Publisher payout inspection and payment eligibility.
 paths:
@@ -398,7 +398,7 @@ paths:
       description: >-
         Requires an active, verified admin with admin.servers.view. Row IDs are owning user IDs.
         Earnings are omitted unless the admin can view finance. can_manage_trust controls access to
-        review actions.
+        publisher moderation actions.
       operationId: listAdminPublishers
       security:
         - SanctumBearerAuth: []
@@ -456,7 +456,7 @@ paths:
     get:
       tags:
         - Publisher Trust
-      summary: Get publisher trust and review state
+      summary: Get publisher trust and reversal eligibility
       description: >-
         Requires an active, verified admin with admin.servers.manage. Financial usage is omitted
         without admin.finance.view. Includes current trust_version for subsequent actions.
@@ -481,9 +481,10 @@ paths:
         - Publisher Trust
       summary: Assign a tier or moderate publisher traffic
       description: >-
-        Requires admin.servers.manage, current trust_version and an audit reason. Resume restores publisher
-        activity and returns held reports to pending validation. Rejection runs asynchronously
-        without reversing historical charges. Resume is blocked until rejection finishes.
+        Requires admin.servers.manage, current trust_version and an audit reason. Accepted reports keep
+        validating while paused. Reversal requires admin.finance.view and admin.finance.manage,
+        a paused publisher, completed validation, no pending or processing payouts and a fresh preview.
+        It offsets all unpaid impressions and leaves partially or fully paid impressions intact.
       operationId: updateAdminPublisherTrust
       security:
         - SanctumBearerAuth: []
@@ -495,7 +496,7 @@ paths:
               $ref: "#/components/schemas/PublisherTrustActionRequest"
       responses:
         "200":
-          description: Current publisher trust state after the action; batch rejection may still be pending.
+          description: Current publisher trust state after the action.
           content:
             application/json:
               schema:
@@ -509,8 +510,7 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
           description: >-
-            Stale trust version, deleted publisher, invalid pause transition, rejection without a pause,
-            or attempted resume during report rejection.
+            Stale trust version, deleted publisher, invalid pause transition, stale preview or blocked reversal.
         "422":
           $ref: "#/components/responses/ValidationError"
   /admin/finance/payouts/{id}:
@@ -571,8 +571,8 @@ paths:
       summary: Record or retry a payout outcome
       description: >-
         Requires admin.finance.view AND admin.finance.manage and the current payout version. retry
-        requires a failed payout; paid, failed and cancelled require pending. All actions are blocked
-        while the publisher is paused or the user is suspended or deleted. External payment is performed
+        requires a failed payout; paid, failed and cancelled require pending. Only cancellation is available while paused.
+        Suspended or deleted users cannot have payment actions recorded. External payment is performed
         outside VoxelAds. Limited to 30 requests per minute.
       operationId: recordAdminPayoutOutcome
       security:
@@ -1173,7 +1173,7 @@ components:
             - "null"
           description: >-
             Five minutes after delivery authorization. Reports must arrive before this deadline. Expiry
-            releases only unreported allowance; accepted pending/held reports retain financial backing.
+            releases only unreported allowance; accepted pending reports retain financial backing.
           format: date-time
     ImpressionReportRequest:
       type: object
@@ -1485,7 +1485,7 @@ components:
         outstanding:
           type: integer
           minimum: 0
-          description: All unexpired unreported capacity plus accepted unsettled/held reports, across every day.
+          description: All unexpired unreported capacity plus accepted unsettled reports, across every day.
           format: int64
         remaining:
           type: integer
@@ -1525,7 +1525,7 @@ components:
             - string
             - "null"
           format: date-time
-          description: A pause blocks delivery, new reports, validation, settlement, payouts and promotion.
+          description: A pause blocks delivery, new reports, settlement, payments and promotion. Existing reports continue through validation.
         pause_reason:
           type:
             - string
@@ -1553,18 +1553,25 @@ components:
         - type: object
           required:
             - evidence
-            - held_report_count
           properties:
-            held_report_count:
-              type: integer
-              minimum: 0
-              description: Reports awaiting validation or rejection during the current publisher pause.
+            reversal:
+              type: object
+              description: Only for paused publishers and finance managers. Returns either a blocking reason or the current reversal preview.
+              properties:
+                blocked: { type: string }
+                token: { type: string }
+                impression_count: { type: integer }
+                paid_count: { type: integer }
+                advertiser_count: { type: integer }
+                advertiser_refund_micros: { type: integer }
+                publisher_deduction_micros: { type: integer }
+                platform_fee_micros: { type: integer }
             evidence:
               type:
                 - object
                 - "null"
               additionalProperties: true
-              description: Trigger counts, measurement window and optional administrative rejection flag.
+              description: Trigger counts, measurement window or administrative reason.
       description: >-
         financial is omitted unless the admin has admin.finance.view.
     AdminPublisherTrustResponse:
@@ -1615,11 +1622,13 @@ components:
           enum:
             - pause
             - resume
-            - reject_held
-          description: >-
-            pause stops monetization while retaining dashboard access. resume returns held
-            reports to pending validation. reject_held schedules batch rejection while the publisher
-            remains paused. These actions do not change the user’s sign-in status.
+            - reverse
+          description: Pause or resume publisher activity, or reverse unpaid impressions without resuming.
+        token:
+          type: string
+          description: Required for reverse. Use the token from the latest reversal preview.
+          minLength: 64
+          maxLength: 64
         version:
           type: integer
           description: Current trust_version from the publisher trust response.
@@ -1981,6 +1990,9 @@ components:
               description: >-
                 False while the publisher is paused, even for finance
                 managers.
+            can_cancel:
+              type: boolean
+              description: Whether a confirmed unsent payout can be cancelled, including during a publisher pause.
             publisher_paused:
               type: boolean
               description: True if paused_at is non-null.

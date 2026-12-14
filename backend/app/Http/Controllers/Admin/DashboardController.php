@@ -28,7 +28,7 @@ class DashboardController extends Controller
             ->where('received_at', '>', $now->subSeconds(config('publisher.heartbeat_timeout_seconds')))
             ->where('received_at', '<=', $now));
         $offline = (clone $active)->whereNotIn('id', (clone $online)->select('servers.id'));
-        $riskyIds = RawImpressionEvent::query()
+        $riskyIds = RawImpressionEvent::unreversed()
             ->select('server_id')
             ->whereIn('validation_status', ['valid', 'invalid'])
             ->where('validated_at', '>=', $now->subHours(24))

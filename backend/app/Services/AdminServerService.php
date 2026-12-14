@@ -64,7 +64,7 @@ class AdminServerService
         $format = fn (string $field): string => $hourly ? ($driver === 'sqlite' ? "strftime('%Y-%m-%d %H:00:00', {$field})" : "to_char({$field}, 'YYYY-MM-DD HH24:00:00')") : "DATE({$field})";
         $raw = RawImpressionEvent::where('server_id', $server->id)->whereRaw('COALESCE(validated_at, received_at) >= ?', [$start])->whereRaw('COALESCE(validated_at, received_at) < ?', [$end])->whereRaw('COALESCE(validated_at, received_at) <= ?', [$now]);
         $bucket = $format('COALESCE(validated_at, received_at)');
-        $counts = (clone $raw)->selectRaw("{$bucket} as bucket, SUM(CASE WHEN validation_status = 'valid' THEN 1 ELSE 0 END) as valid_count, SUM(CASE WHEN validation_status = 'invalid' THEN 1 ELSE 0 END) as invalid_count, SUM(CASE WHEN validation_status = 'pending' THEN 1 ELSE 0 END) as pending_count")->groupByRaw($bucket)->get()->keyBy('bucket');
+        $counts = (clone $raw)->unreversed()->selectRaw("{$bucket} as bucket, SUM(CASE WHEN validation_status = 'valid' THEN 1 ELSE 0 END) as valid_count, SUM(CASE WHEN validation_status = 'invalid' THEN 1 ELSE 0 END) as invalid_count, SUM(CASE WHEN validation_status = 'pending' THEN 1 ELSE 0 END) as pending_count")->groupByRaw($bucket)->get()->keyBy('bucket');
         $hbBucket = $format('received_at');
         $players = ServerHeartbeat::where('server_id', $server->id)->where('received_at', '>=', $start)->where('received_at', '<', $end)->where('received_at', '<=', $now)->selectRaw("{$hbBucket} as bucket, AVG(online_players) as average, MIN(online_players) as minimum, MAX(online_players) as maximum")->groupByRaw($hbBucket)->get()->keyBy('bucket');
         $money = $this->money($viewer);
@@ -92,8 +92,10 @@ class AdminServerService
             $metrics['earnings_micros'] = (int) $earnings->sum('earnings');
         }
         $reasons = (clone $raw)->where('validation_status', 'invalid')->selectRaw('invalid_reason as reason, COUNT(*) as count')->groupBy('invalid_reason')->orderByDesc('count')->get()->map(fn ($r) => ['reason' => $r->reason, 'count' => (int) $r->count, 'percent' => $invalid ? round($r->count * 100 / $invalid, 1) : 0]);
-        $page = (clone $raw)->when($status !== 'all', fn ($q) => $q->where('validation_status', $status))->with('adDelivery.campaign')->orderByDesc('received_at')->orderByDesc('id')->paginate($perPage);
-        $rows = $page->getCollection()->map(fn ($event) => ['id' => $event->id, 'time' => $event->received_at->toISOString(), 'validation_status' => $event->validation_status, 'invalid_reason' => $event->invalid_reason, 'campaign' => $event->adDelivery?->campaign ? ['id' => $event->adDelivery->campaign->id, 'name' => $event->adDelivery->campaign->name] : null]);
+        $page = (clone $raw)->addSelect(['reversal_event_id' => ValidatedImpression::withoutGlobalScope('unreversed')->select('reversal_event_id')->whereColumn('raw_impression_event_id', 'raw_impression_events.id')])
+            ->when($status === 'reversed', fn ($q) => $q->whereIn('id', ValidatedImpression::withoutGlobalScope('unreversed')->whereNotNull('reversal_event_id')->select('raw_impression_event_id')))
+            ->when($status !== 'all' && $status !== 'reversed', fn ($q) => $q->unreversed()->where('validation_status', $status))->with('adDelivery.campaign')->orderByDesc('received_at')->orderByDesc('id')->paginate($perPage);
+        $rows = $page->getCollection()->map(fn ($event) => ['id' => $event->id, 'time' => $event->received_at->toISOString(), 'validation_status' => $event->reversal_event_id ? 'reversed' : $event->validation_status, 'invalid_reason' => $event->invalid_reason, 'campaign' => $event->adDelivery?->campaign ? ['id' => $event->adDelivery->campaign->id, 'name' => $event->adDelivery->campaign->name] : null]);
 
         return ['metrics' => $metrics, 'points' => $points, 'reasons' => $reasons, 'impressions' => $rows, 'meta' => $this->meta($page), 'period' => ['from' => $start->toISOString(), 'to' => $end->min($now)->toISOString(), 'hourly' => $hourly], 'can_view_campaign' => $viewer->adminCan('admin.campaigns.view')];
     }

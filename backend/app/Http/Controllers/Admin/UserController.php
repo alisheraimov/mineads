@@ -98,7 +98,7 @@ class UserController extends Controller
             'can_manage' => $protected === null,
             'can_change_role' => $user->role === 'admin' && $protected === null,
             'protected_reason' => $protected,
-            'history' => AdminUserEvent::query()->where('user_id', $id)->latest('id')->limit(20)->get(['id', 'action', 'details', 'created_at']),
+            'history' => AdminUserEvent::query()->where('user_id', $id)->when(! $finance, fn ($query) => $query->where('action', '!=', 'publisher_impressions_reversed'))->latest('id')->limit(20)->get(['id', 'action', 'details', 'created_at']),
         ], 'roles' => $this->roles()]);
     }
 

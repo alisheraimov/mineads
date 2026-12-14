@@ -83,7 +83,7 @@ class ServerController extends Controller
     public function activity(Request $request, int $id): JsonResponse
     {
         $this->view($request);
-        $input = $request->validate(['period' => ['sometimes', Rule::in(['last24', 'last7', 'last30', 'custom'])], 'from' => ['required_if:period,custom', 'date_format:Y-m-d', 'before_or_equal:today'], 'to' => ['required_if:period,custom', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:today'], 'validation' => ['sometimes', Rule::in(['all', 'valid', 'invalid', 'pending', 'review'])], 'page' => ['sometimes', 'integer', 'min:1'], 'per_page' => ['sometimes', Rule::in([10, 25, 50])]]);
+        $input = $request->validate(['period' => ['sometimes', Rule::in(['last24', 'last7', 'last30', 'custom'])], 'from' => ['required_if:period,custom', 'date_format:Y-m-d', 'before_or_equal:today'], 'to' => ['required_if:period,custom', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:today'], 'validation' => ['sometimes', Rule::in(['all', 'valid', 'invalid', 'pending', 'reversed'])], 'page' => ['sometimes', 'integer', 'min:1'], 'per_page' => ['sometimes', Rule::in([10, 25, 50])]]);
         $now = CarbonImmutable::now('UTC');
         $period = $input['period'] ?? 'last7';
         $end = $period === 'custom' ? CarbonImmutable::parse($input['to'], 'UTC')->addDay() : $now;

@@ -70,7 +70,7 @@ class PublisherAllowanceService
         DB::table('publisher_usage_windows')->whereIn('id', [$reservation->hour_window_id, $reservation->day_window_id])->update(['reserved_impressions' => DB::raw('reserved_impressions - '.(int) $count), 'consumed_impressions' => DB::raw('consumed_impressions + '.(int) $count)]);
     }
 
-    /** Caller holds publisher lock and transitions a pending/review report exactly once. */
+    /** Caller holds publisher lock and transitions a pending report exactly once. */
     public function settle(PublisherAccount $publisher, RawImpressionEvent $raw, bool $billed): void
     {
         $r = DB::table('publisher_delivery_reservations')->where('id', $raw->publisher_reservation_id)->lockForUpdate()->first();

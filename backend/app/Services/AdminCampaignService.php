@@ -73,7 +73,7 @@ class AdminCampaignService
         $invalid = (clone $raw)->where('validation_status', 'invalid')->where('validated_at', '<=', $now)->count();
         $deliveries = AdDelivery::query()->where('campaign_id', $campaign->id)->where('decision', 'served')->where('requested_at', '<=', $now);
         $metrics = ['reported_impressions' => (clone $raw)->count(), 'validated_impressions' => (int) $totals->impressions, 'invalid_impressions' => $invalid,
-            'pending_impressions' => (clone $raw)->whereIn('validation_status', ['pending', 'review'])->count(),
+            'pending_impressions' => (clone $raw)->where('validation_status', 'pending')->count(),
             'invalid_rate' => $totals->impressions + $invalid > 0 ? round($invalid * 100 / ($totals->impressions + $invalid), 2) : 0,
             'served_deliveries' => (clone $deliveries)->count(), 'last_delivery_at' => (clone $deliveries)->max('requested_at')];
         if ($metrics['last_delivery_at']) {

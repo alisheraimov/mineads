@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { exactUsd } from "@/lib/admin-finance";
 import { adminCan } from "@/lib/auth";
 import { getPublisherTrust, listTrustTiers, updatePublisherTrust, type AdminPublisherTrustData, type TrustTier } from "@/lib/publisher-trust";
 import { useAdmin } from "./admin-shell";
@@ -20,15 +21,15 @@ const actions = {
   },
   pause: {
     title: "Pause publisher?", submit: "Pause publisher", success: "Publisher paused.",
-    description: "This stops ad delivery, new impression reports, validation, settlement and payouts across all servers. The publisher keeps dashboard access.",
+    description: "This stops ad delivery, new impression reports, earnings settlement and payouts across all servers. Accepted reports continue through validation.",
   },
   resume: {
     title: "Resume publisher?", submit: "Resume publisher", success: "Publisher resumed.",
-    description: "This lifts the publisher pause and returns held reports to validation. User and server restrictions still apply.",
+    description: "This lifts the publisher pause. User and server restrictions still apply.",
   },
-  reject_held: {
-    title: "Reject held reports?", submit: "Reject held reports", success: "Report rejection queued.",
-    description: "Rejected reports cannot earn revenue. This cannot be undone. The publisher stays paused until you resume them after processing.",
+  reverse: {
+    title: "Reverse unpaid impressions?", submit: "Confirm reversal", success: "Unpaid impressions reversed. Publisher remains paused.",
+    description: "This credits advertisers and removes the corresponding earnings and platform fees. Impressions with any paid earnings are excluded. This cannot be undone.",
   },
 };
 type Action = keyof typeof actions;
@@ -41,7 +42,7 @@ function date(value: string, time = false) {
 }
 
 function PauseDetails({ trust }: { trust: Trust }) {
-  const { paused_at, pause_reason, evidence, held_report_count } = trust;
+  const { paused_at, pause_reason, evidence } = trust;
   if (!paused_at) return null;
 
   const manual = pause_reason === "admin_pause";
@@ -61,7 +62,6 @@ function PauseDetails({ trust }: { trust: Trust }) {
       <dt className="text-muted-foreground">Paused on</dt><dd>{date(paused_at, true)}</dd>
       <dt className="text-muted-foreground">Paused by</dt><dd>{manual ? "Administrator" : "Automatic traffic checks"}</dd>
       <dt className="text-muted-foreground">Reason</dt><dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">{reason}</dd>
-      <dt className="text-muted-foreground">Held reports</dt><dd>{held_report_count.toLocaleString("en-US")}</dd>
     </dl>
     {rows.length > 0 && <details className="group text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-1 font-medium">
@@ -113,7 +113,7 @@ function PublisherControls({ id }: { id: string }) {
   if (!trust) return failure || <p role="status" className="text-sm text-muted-foreground">Loading publisher details…</p>;
 
   const paused = !!trust.paused_at;
-  const rejecting = !!trust.evidence?.reject_held && trust.held_report_count > 0;
+  const reversal = trust.reversal;
   return <>
     {failure}
     <PublisherAllowances trust={trust} adminActions={
@@ -142,12 +142,13 @@ function PublisherControls({ id }: { id: string }) {
           </span>
         </div>
         {paused ? <PauseDetails trust={trust} /> : <p className="text-sm leading-5 text-muted-foreground">Ad delivery and monetization are enabled at the publisher level.</p>}
-        {rejecting && <p role="status" className="text-sm text-muted-foreground">Rejecting reports. Refresh to check progress before resuming.</p>}
+        {reversal?.blocked && <p role="status" className="text-sm text-muted-foreground">{reversal.blocked}</p>}
+        {reversal && !("blocked" in reversal) && reversal.impression_count === 0 && <p className="text-sm text-muted-foreground">No unpaid impressions to reverse.</p>}
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={loading || rejecting} onClick={() => setAction(paused ? "resume" : "pause")}>
+          <Button variant="outline" disabled={loading} onClick={() => setAction(paused ? "resume" : "pause")}>
             {paused ? <Play /> : <Pause />}{paused ? "Resume publisher" : "Pause publisher"}
           </Button>
-          {paused && trust.held_report_count > 0 && !rejecting && <Button variant="destructive" disabled={loading} onClick={() => setAction("reject_held")}>Reject held reports</Button>}
+          {paused && reversal && !("blocked" in reversal) && reversal.impression_count > 0 && <Button variant="destructive" disabled={loading} onClick={() => setAction("reverse")}>Reverse unpaid impressions</Button>}
         </div>
       </section>
     </div>
@@ -180,6 +181,7 @@ function ActionDialog({ id, action, trust, close, saved }: {
   const [busy, setBusy] = useState(false);
   const editing = action === "tier";
   const copy = actions[action];
+  const preview = action === "reverse" && trust.reversal && !("blocked" in trust.reversal) ? trust.reversal : undefined;
 
   useEffect(() => {
     if (!editing) return;
@@ -194,7 +196,7 @@ function ActionDialog({ id, action, trust, close, saved }: {
 
   const selected = tiers?.find(item => String(item.id) === tier);
   const unchanged = selected?.id === trust.tier?.id && automatic === trust.automatic_promotion;
-  const disabled = busy || !reason.trim() || (editing && (!selected || unchanged));
+  const disabled = busy || (action === "reverse" && !preview) || !reason.trim() || (editing && (!selected || unchanged));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -204,6 +206,7 @@ function ActionDialog({ id, action, trust, close, saved }: {
     try {
       const { data } = await updatePublisherTrust(id, {
         action, version: trust.trust_version, reason: reason.trim(),
+        ...(preview && { token: preview.token }),
         ...(editing && { tier_id: Number(tier), automatic_promotion: automatic }),
       });
       saved(data);
@@ -220,6 +223,16 @@ function ActionDialog({ id, action, trust, close, saved }: {
         <DialogDescription>{copy.description}</DialogDescription>
       </DialogHeader>
       <form className="space-y-5" onSubmit={submit}>
+        {preview && <dl className="space-y-2 rounded-md bg-muted/50 p-3 text-sm tabular-nums">
+          {[
+            ["Unpaid impressions", preview.impression_count.toLocaleString("en-US")],
+            ["Paid or partially paid, excluded", preview.paid_count.toLocaleString("en-US")],
+            ["Advertisers affected", preview.advertiser_count.toLocaleString("en-US")],
+            ["Advertiser refunds", exactUsd(preview.advertiser_refund_micros)],
+            ["Publisher earnings removed", exactUsd(preview.publisher_deduction_micros)],
+            ["Platform fees removed", exactUsd(preview.platform_fee_micros)],
+          ].map(([label, value]) => <div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="font-medium">{value}</dd></div>)}
+        </dl>}
         {editing && <>
           <div className="space-y-2">
             <Label htmlFor="publisher-tier">Trust tier</Label>
@@ -246,13 +259,13 @@ function ActionDialog({ id, action, trust, close, saved }: {
           </div>
         </>}
         <div className="space-y-2">
-          <Label htmlFor="publisher-reason">Reason for {editing ? "this change" : action === "pause" ? "pausing" : action === "resume" ? "resuming" : "rejection"}</Label>
+          <Label htmlFor="publisher-reason">Reason for {editing ? "this change" : action === "pause" ? "pausing" : action === "resume" ? "resuming" : "reversal"}</Label>
           <Textarea id="publisher-reason" required maxLength={2000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} />
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-          <Button type="submit" variant={action === "reject_held" ? "destructive" : "default"} disabled={disabled}>
+          <Button type="submit" variant={action === "reverse" ? "destructive" : "default"} disabled={disabled}>
             {busy ? "Saving…" : copy.submit}
           </Button>
         </DialogFooter>

@@ -173,7 +173,7 @@ class AdminFinanceService
     {
         $types = $kind === 'publisher' ? ['pending_earning', 'payable'] : ['deposit', 'spend'];
         $sign = $kind === 'publisher' ? '>' : '<';
-        $row = (clone $q)->selectRaw('SUM(CASE WHEN e.type = ? AND e.amount_micros > 0 THEN e.amount_micros ELSE 0 END) as positive, SUM(CASE WHEN e.type = ? AND e.amount_micros '.$sign.' 0 THEN e.amount_micros ELSE 0 END) as second, SUM(e.amount_micros) as net', $types)->first();
+        $row = (clone $q)->selectRaw('SUM(CASE WHEN e.type = ? AND (e.amount_micros > 0 OR e.reference_type = \'impression_reversal\') THEN e.amount_micros ELSE 0 END) as positive, SUM(CASE WHEN e.type = ? AND (e.amount_micros '.$sign.' 0 OR e.reference_type = \'impression_reversal\') THEN e.amount_micros ELSE 0 END) as second, SUM(e.amount_micros) as net', $types)->first();
         if ($kind === 'publisher') {
             $released = (int) $row->second;
 
@@ -230,6 +230,7 @@ class AdminFinanceService
         $row = $this->payoutRow($payout);
         $p = $payout->publisherAccount;
         $row['can_manage'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active' && ! $p?->paused_at;
+        $row['can_cancel'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active' && $payout->status === 'pending';
         $row['publisher_paused'] = (bool) ($p?->paused_at);
         $row['balances'] = [
             'available_micros' => $p ? $this->balances->rawAvailableMicros($p) : 0,

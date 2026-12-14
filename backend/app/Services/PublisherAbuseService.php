@@ -32,7 +32,7 @@ class PublisherAbuseService
         if ($p->paused_at) {
             return;
         }
-        $q = RawImpressionEvent::where('publisher_account_id', $p->id)->where('validated_at', '>=', now()->subMinutes(config('publisher-trust.invalid_minutes')))->where(function ($query): void {
+        $q = RawImpressionEvent::unreversed()->where('publisher_account_id', $p->id)->where('validated_at', '>=', now()->subMinutes(config('publisher-trust.invalid_minutes')))->where(function ($query): void {
             $query->where('validation_status', 'valid')->orWhere(function ($query): void {
                 $query->where('validation_status', 'invalid')->whereIn('invalid_reason', config('publisher-trust.suspicious_reasons'));
             });
@@ -53,7 +53,6 @@ class PublisherAbuseService
             return;
         }
         $p->update(['paused_at' => now(), 'pause_reason' => $reason, 'pause_evidence' => $evidence, 'trust_version' => $p->trust_version + 1]);
-        RawImpressionEvent::where('publisher_account_id', $p->id)->where('validation_status', 'pending')->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused']);
         $this->record($p, 'publisher_abuse_paused', ['reason' => $reason, 'evidence' => $evidence]);
     }
 }

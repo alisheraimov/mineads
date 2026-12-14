@@ -18,6 +18,11 @@ class PayoutReservationService
         abort_if($publisher->paused_at, 409, 'Publisher activity is paused.');
         $entries = PublisherLedgerEntry::query()->where('publisher_account_id', $publisher->id)
             ->where('type', 'payable')
+            ->whereNotExists(function ($query) {
+                $query->from('validated_impressions as v')->whereNotNull('v.reversal_event_id')
+                    ->where('publisher_ledger_entries.reference_type', 'raw_impression_event')
+                    ->whereColumn('v.raw_impression_event_id', 'publisher_ledger_entries.reference_id');
+            })
             ->where('amount_micros', '>', 0)->orderBy('created_at')->orderBy('id')->lockForUpdate()->get();
         $used = DB::table('payout_earnings as allocation')->join('payouts', 'payouts.id', '=', 'allocation.payout_id')
             ->where('payouts.publisher_account_id', $publisher->id)

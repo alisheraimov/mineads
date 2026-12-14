@@ -29,7 +29,7 @@ class PromotePublishers extends Command
                     if (! $next || now()->lt($p->tier_entered_at->copy()->addDays($next->minimum_days))) {
                         return;
                     }
-                    $q = RawImpressionEvent::where('publisher_account_id', $p->id)->where('received_at', '>', $p->tier_entered_at)->where(function ($query): void {
+                    $q = RawImpressionEvent::unreversed()->where('publisher_account_id', $p->id)->where('received_at', '>', $p->tier_entered_at)->where(function ($query): void {
                         $query->where('validation_status', 'valid')->orWhere(function ($query): void {
                             $query->where('validation_status', 'invalid')->whereIn('invalid_reason', config('publisher-trust.suspicious_reasons'));
                         });
