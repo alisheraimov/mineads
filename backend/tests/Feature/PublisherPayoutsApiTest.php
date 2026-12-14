@@ -149,7 +149,9 @@ class PublisherPayoutsApiTest extends TestCase
 
     public function test_suspended_publisher_receives_403(): void
     {
-        $publisher = PublisherAccount::factory()->create(['status' => 'suspended']);
+        $publisher = PublisherAccount::factory()->create(['paused_at' => now()]);
+        $this->actingAs($publisher->user)->getJson('/api/publisher/payouts')->assertOk();
+        $publisher->user->update(['status' => 'suspended']);
 
         $this->actingAs($publisher->user)->getJson('/api/publisher/payouts')->assertForbidden();
     }

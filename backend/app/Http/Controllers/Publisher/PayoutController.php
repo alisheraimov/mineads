@@ -17,7 +17,6 @@ class PayoutController extends Controller
     {
         $publisher = $request->user()->publisherAccount()->first();
         abort_unless($publisher, 409, 'Publisher account is not set up.');
-        abort_unless($publisher->status === 'active', 403, 'This publisher account has been suspended.');
         $input = $request->validate([
             'page' => ['nullable', 'integer', 'min:1', 'max:1000000'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:9999'],
@@ -46,7 +45,7 @@ class PayoutController extends Controller
             ->paginate(12, ['*'], 'page', (int) ($input['page'] ?? 1));
 
         return response()->json(['data' => [
-            'account' => ['name' => $request->user()->name, 'status' => $publisher->status],
+            'account' => ['name' => $request->user()->name],
             'metrics' => [
                 'available_payout_micros' => $available,
                 'pending_earnings_micros' => max(0, $pending),

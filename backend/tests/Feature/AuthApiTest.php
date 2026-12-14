@@ -63,12 +63,13 @@ class AuthApiTest extends TestCase
             ])->assertOk()
             ->assertJsonPath('user.role', 'publisher')
             ->assertJsonPath('user.publisher_account.name', 'Server Network')
+            ->assertJsonMissingPath('user.publisher_account.status')
             ->assertJsonMissingPath('user.publisher_account.currency')
             ->assertJsonPath('user.advertiser_account', null);
 
         $this->assertDatabaseHas('publisher_accounts', [
             'user_id' => $user->id,
-            'status' => 'active',
+            'paused_at' => null,
         ]);
         $this->assertDatabaseCount('advertiser_accounts', 0);
     }

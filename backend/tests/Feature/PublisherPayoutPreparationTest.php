@@ -176,7 +176,8 @@ class PublisherPayoutPreparationTest extends TestCase
 
     public function test_suspended_publishers_are_not_settled_or_paid(): void
     {
-        $suspended = PublisherAccount::factory()->create(['status' => 'suspended']);
+        $suspended = PublisherAccount::factory()->create();
+        $suspended->user->update(['status' => 'suspended']);
         $suspendedEarning = $this->earning($suspended, 90000000, '2026-09-01 00:00:00');
 
         $this->artisan('publishers:prepare-payouts')->assertSuccessful();

@@ -19,7 +19,7 @@ export function ServerWorkspace({ children }: { children: React.ReactNode }) {
     let mounted = true;
     getCurrentUser().then(({ data }) => {
       if (!mounted) return;
-      if (data.role !== "publisher" || data.publisher_account?.status !== "active") throw new Error("An active publisher account is required.");
+      if (data.role !== "publisher" || !data.publisher_account) throw new Error("An active publisher account is required.");
       setUser(data);
     }).catch((err) => {
       if (!mounted) return;

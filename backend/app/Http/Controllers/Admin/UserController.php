@@ -79,7 +79,7 @@ class UserController extends Controller
             }
         } elseif ($publisher = $user->publisherAccount) {
             $account = [
-                'type' => 'publisher', 'status' => $publisher->status,
+                'type' => 'publisher',
                 'servers' => $publisher->servers()->count(), 'active_servers' => $publisher->servers()->where('status', 'active')->count(),
             ];
             if ($finance) {

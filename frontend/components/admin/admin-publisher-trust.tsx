@@ -18,11 +18,9 @@ export function AdminPublisherTrust({id}:{id:string}) {
  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)} disabled={busy}/>Automatic promotion enabled</label>
  <div className="space-y-2"><Label htmlFor="publisher-trust-reason">Reason for this action</Label><Textarea id="publisher-trust-reason" value={reason} onChange={e=>setReason(e.target.value)} maxLength={2000} disabled={busy}/></div>
  <div className="flex flex-wrap gap-2"><Button disabled={busy||!reason.trim()} onClick={()=>void act('tier')}>Save tier settings</Button>
- {trust.publisher_status==='active' && (
    <Button variant="outline" disabled={busy||!reason.trim()} onClick={()=>void act(trust.paused_at?'resume':'pause')}>
      {trust.paused_at?'Resume publisher':'Pause publisher'}
    </Button>
- )}
  {trust.paused_at && <Button variant="destructive" disabled={busy||!reason.trim()||!!trust.evidence?.reject_held} onClick={()=>void act('reject_held')}>Reject held reports</Button>}
- {trust.publisher_status==='active'?<Button variant="destructive" disabled={busy||!reason.trim()} onClick={()=>void act('suspend')}>Suspend publisher</Button>:<Button variant="outline" disabled={busy||!reason.trim()} onClick={()=>void act('reactivate')}>Reactivate publisher account</Button>}</div><p className="text-xs text-muted-foreground">Saving tier settings restarts the promotion period. Resuming restores delivery and payouts and returns held reports to validation. Rejection runs in batches and must finish before resuming. Reactivating a suspended account leaves it paused.</p></>:!error&&<p className="text-sm">Loading trust settings…</p>}</section>;
+ </div><p className="text-xs text-muted-foreground">Saving tier settings restarts the promotion period. Resuming returns held reports to validation. Any pending rejection must finish first. User suspension is managed separately.</p></>:!error&&<p className="text-sm">Loading trust settings…</p>}</section>;
 }

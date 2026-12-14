@@ -38,7 +38,7 @@ class AdminServerService
             'last_seen_at' => $heartbeat?->received_at?->toISOString(), 'online_players' => $online ? (int) $heartbeat->online_players : null,
             'max_players' => $online ? $heartbeat->max_players : null, 'plugin_version' => $heartbeat?->plugin_version, 'minecraft_version' => $heartbeat?->minecraft_version,
             'plugin_update_available' => config('publisher.latest_plugin_version') && $heartbeat?->plugin_version ? version_compare($heartbeat->plugin_version, config('publisher.latest_plugin_version'), '<') : false,
-            'publisher' => $user ? ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'status' => $user->trashed() ? 'deleted' : ($user->status !== 'active' ? $user->status : $publisher->status)] : null,
+            'publisher' => $user ? ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'status' => $user->trashed() ? 'deleted' : $user->status] : null,
             'has_deleted_parent' => ! $user || $user->trashed(),
             'created_at' => $server->created_at->toISOString(), 'activated_at' => $server->activated_at?->toISOString(),
             'submitted_at' => $server->review_submitted_at?->toISOString(), 'reviewed_at' => $server->reviewed_at?->toISOString(), 'deleted_at' => $server->deleted_at?->toISOString(),

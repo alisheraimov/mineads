@@ -3,7 +3,7 @@ import { apiRequest, getToken } from "@/lib/auth";
 export const payoutStatuses = ["pending", "failed", "paid", "cancelled"] as const;
 export type PayoutStatus = typeof payoutStatuses[number];
 export type PayoutsData = {
-  account: { name: string; status: string };
+  account: { name: string };
   metrics: { available_payout_micros: number; pending_earnings_micros: number; lifetime_paid_micros: number };
   policy: {
     minimum_payout_micros: number; threshold_met: boolean;

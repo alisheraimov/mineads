@@ -19,10 +19,6 @@ class DashboardController extends Controller
             return response()->json(['message' => 'Publisher account is not set up.'], 409);
         }
 
-        if ($publisher->status !== 'active') {
-            return response()->json(['message' => 'This publisher account has been suspended.'], 403);
-        }
-
         $now = now('UTC');
         $today = $now->copy()->startOfDay();
         $month = $now->copy()->startOfMonth();
@@ -56,7 +52,7 @@ class DashboardController extends Controller
         })->all();
 
         return response()->json(['data' => [
-            'account' => [...$publisher->only(['id', 'status']), 'name' => $request->user()->name],
+            'account' => ['id' => $publisher->id, 'name' => $request->user()->name],
             'trust' => app(PublisherAllowanceService::class)->summary($publisher),
             'server_count' => $publisher->servers()->count(),
             'period' => [

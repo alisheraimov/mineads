@@ -55,7 +55,11 @@ class ImpressionValidationService
             $delivery = $raw->adDelivery;
             $server = Server::withTrashed()->lockForUpdate()->find($raw->server_id);
 
-            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->paused_at || $raw->publisher_held) {
+            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active') {
+                // Maintenance retries pending reports once the user is active again.
+                return;
+            }
+            if ($publisher->paused_at || $raw->publisher_held) {
                 $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused']);
 
                 return;

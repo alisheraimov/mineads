@@ -225,7 +225,6 @@ class PublisherAllowancesTest extends TestCase
         $this->assertDatabaseCount('raw_impression_events', 2);
     }
 
-    #[TestWith(['publisher_inactive'])]
     #[TestWith(['user_inactive'])]
     #[TestWith(['paused'])]
     public function test_impression_report_rejects_ineligible_publishers_without_consuming_slots(string $restriction): void
@@ -236,7 +235,6 @@ class PublisherAllowancesTest extends TestCase
         $outstanding = $publisher->outstanding_charge_micros;
 
         match ($restriction) {
-            'publisher_inactive' => $publisher->update(['status' => 'suspended']),
             'user_inactive' => $publisher->user->update(['status' => 'suspended']),
             'paused' => $publisher->update(['paused_at' => now()]),
         };
@@ -373,13 +371,36 @@ class PublisherAllowancesTest extends TestCase
         $this->assertSame(1, $p->fresh()->publisher_trust_tier_id);
     }
 
+    public function test_validation_retries_after_user_reactivation_without_a_publisher_pause(): void
+    {
+        $delivery = $this->delivery();
+        $this->reserve($delivery);
+        $this->report($delivery, ['a'])->assertOk();
+        $raw = RawImpressionEvent::firstOrFail();
+        $user = $delivery->server->publisherAccount->user;
+        $user->update(['status' => 'suspended']);
+        app(ImpressionValidationService::class)->validate($raw->id);
+        $this->assertSame('pending', $raw->fresh()->validation_status);
+        Queue::fake();
+        $this->artisan('publishers:maintain-allowances')->assertSuccessful();
+        Queue::assertNothingPushed();
+
+        $user->update(['status' => 'active']);
+        $this->artisan('publishers:maintain-allowances')->assertSuccessful();
+        Queue::assertPushed(ValidateRawImpressionEvent::class);
+        app(ImpressionValidationService::class)->validate($raw->id);
+        $this->assertSame('valid', $raw->fresh()->validation_status);
+    }
+
     public function test_reactivation_leaves_publisher_paused_until_resumed(): void
     {
         $this->actingAs($this->admin(), 'sanctum');
         $p = PublisherAccount::factory()->create();
-        $this->trustAction($p, 'suspend')->assertOk();
-        $this->trustAction($p, 'resume')->assertConflict();
-        $this->trustAction($p, 'reactivate')->assertOk();
+        $this->trustAction($p, 'suspend')->assertUnprocessable();
+        $this->trustAction($p, 'reactivate')->assertUnprocessable();
+        $this->trustAction($p, 'pause')->assertOk()->assertJsonMissingPath('data.publisher_status');
+        $this->postJson('/api/admin/users/'.$p->user_id.'/suspend', ['reason' => 'Review'])->assertOk();
+        $this->postJson('/api/admin/users/'.$p->user_id.'/reactivate')->assertOk();
         $this->assertNotNull($p->fresh()->paused_at);
         $this->trustAction($p, 'resume')->assertOk()->assertJsonPath('data.paused_at', null);
         $this->trustAction($p, 'reject_held')->assertConflict();

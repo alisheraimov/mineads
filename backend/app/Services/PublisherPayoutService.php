@@ -32,7 +32,7 @@ class PublisherPayoutService
 
         $totals = ['settled_entries' => 0, 'created_payouts' => 0];
 
-        PublisherAccount::query()->where('status', 'active')
+        PublisherAccount::query()->whereNull('paused_at')
             ->chunkById(100, function (Collection $publishers) use ($now, $cycleMonth, &$totals): void {
                 foreach ($publishers as $publisher) {
                     $result = $this->preparePublisher($publisher->id, $cycleMonth, $now);
@@ -54,7 +54,7 @@ class PublisherPayoutService
             $user = User::withTrashed()->lockForUpdate()->find($userId);
             $publisher = PublisherAccount::query()->lockForUpdate()->find($publisherId);
 
-            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->paused_at) {
+            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->paused_at) {
                 return ['settled_entries' => 0, 'created_payouts' => 0];
             }
 

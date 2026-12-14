@@ -165,11 +165,11 @@ class PublisherDashboardApiTest extends TestCase
             ->assertForbidden()->assertJsonPath('message', 'This account has been suspended.');
     }
 
-    public function test_suspended_publisher_account_receives_403(): void
+    public function test_paused_publisher_can_view_dashboard(): void
     {
-        $publisher = PublisherAccount::factory()->create(['status' => 'suspended']);
+        $publisher = PublisherAccount::factory()->create(['paused_at' => now()]);
 
         $this->actingAs($publisher->user)->getJson('/api/publisher/dashboard')
-            ->assertForbidden()->assertJsonPath('message', 'This publisher account has been suspended.');
+            ->assertOk()->assertJsonMissingPath('data.account.status');
     }
 }

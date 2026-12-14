@@ -28,10 +28,7 @@ class PublisherController extends Controller
         if (($input['status'] ?? null) === 'deleted') {
             $query->whereHas('user', fn ($q) => $q->onlyTrashed());
         } else {
-            $query->whereHas('user', fn ($q) => $q->when(($input['status'] ?? null) === 'active', fn ($q) => $q->where('status', 'active')))->when(($input['status'] ?? null) === 'active', fn ($q) => $q->where('status', 'active'));
-            if (($input['status'] ?? null) === 'suspended') {
-                $query->where(fn ($q) => $q->where('status', 'suspended')->orWhereHas('user', fn ($q) => $q->where('status', 'suspended')));
-            }
+            $query->whereHas('user', fn ($q) => $q->when($input['status'] ?? null, fn ($q, $status) => $q->where('status', $status)));
         }
         $money = $service->money($request->user());
         if ($money) {
@@ -41,7 +38,7 @@ class PublisherController extends Controller
 
         return response()->json(['data' => $page->getCollection()->map(function ($a) use ($money): array {
             $u = $a->user;
-            $status = ! $u || $u->trashed() ? 'deleted' : ($u->status !== 'active' ? $u->status : $a->status);
+            $status = ! $u || $u->trashed() ? 'deleted' : $u->status;
             $row = ['id' => $u?->id, 'name' => $u?->name ?? 'Deleted publisher', 'email' => $u?->email, 'status' => $status, 'servers_count' => $a->servers_count, 'active_servers_count' => $status === 'active' ? $a->active_servers_count : 0, 'last_heartbeat_at' => $a->last_heartbeat_at];
             if ($money) {
                 $row['earnings_micros'] = (int) $a->earnings_micros;

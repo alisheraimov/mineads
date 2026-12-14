@@ -1,9 +1,9 @@
-import { apiRequest, CommercialAccount, getToken } from "@/lib/auth";
+import { apiRequest, PublisherAccount, getToken } from "@/lib/auth";
 
 import type { PublisherTrust } from '@/lib/publisher-trust';
 export type PublisherDashboard = {
   trust: PublisherTrust;
-  account: CommercialAccount;
+  account: PublisherAccount;
   server_count: number;
   period: {
     today_start: string;

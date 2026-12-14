@@ -218,13 +218,13 @@ paths:
         its five-minute deadline. Player hashes are deduplicated within each report and against
         earlier accepted reports for the same delivery. An over-capacity report is rejected in full
         and may contribute to an abuse pause. Accepted reports consume allowance even if
-        subsequently invalid. New reports are rejected if the publisher or its user is inactive
+        subsequently invalid. New reports are rejected if the user is inactive
         or the publisher is paused. This rejection consumes no
         reserved slots.
         Only validated, permitted impressions become billable.
         If the request returns a 5xx or no response, retry the whole batch with the same report IDs
         and payloads. Earlier reports may have already committed. An identical accepted report
-        returns its original queued result even after delivery expiry or a publisher status change.
+        returns its original queued result even after delivery expiry or a publisher pause or user suspension.
         Changing a previously accepted report under the same ID produces report_id_conflict.
         Ingress is limited to 120 requests per minute
         across plugin endpoints per bearer token or IP.
@@ -572,7 +572,7 @@ paths:
       description: >-
         Requires admin.finance.view AND admin.finance.manage and the current payout version. retry
         requires a failed payout; paid, failed and cancelled require pending. All actions are blocked
-        while the publisher is paused, suspended or deleted. External payment is performed
+        while the publisher is paused or the user is suspended or deleted. External payment is performed
         outside VoxelAds. Limited to 30 requests per minute.
       operationId: recordAdminPayoutOutcome
       security:
@@ -1519,7 +1519,7 @@ components:
           type: boolean
           description: >-
             Evaluated hourly, at most one tier per evaluation; time and current-tier validated activity
-            are required. Paused, inactive or suspended publishers cannot promote.
+            are required. Promotion requires an active user and an unpaused publisher.
         paused_at:
           type:
             - string
@@ -1553,7 +1553,6 @@ components:
         - type: object
           required:
             - evidence
-            - publisher_status
           properties:
             evidence:
               type:
@@ -1561,11 +1560,6 @@ components:
                 - "null"
               additionalProperties: true
               description: Trigger counts, measurement window and optional administrative rejection flag.
-            publisher_status:
-              type: string
-              enum:
-                - active
-                - suspended
       description: >-
         financial is omitted unless the admin has admin.finance.view.
     AdminPublisherTrustResponse:
@@ -1616,13 +1610,11 @@ components:
           enum:
             - pause
             - resume
-            - suspend
-            - reactivate
             - reject_held
           description: >-
-            pause stops publisher activity. resume requires an active account and returns held
-            reports to pending validation. suspend also pauses activity. reactivate restores
-            account status only. reject_held schedules batch rejection while remaining paused.
+            pause stops monetization while retaining dashboard access. resume returns held
+            reports to pending validation. reject_held schedules batch rejection while the publisher
+            remains paused. These actions do not change the user’s sign-in status.
         version:
           type: integer
           description: Current trust_version from the publisher trust response.
@@ -1755,7 +1747,6 @@ components:
               type: object
               required:
                 - id
-                - status
                 - name
               properties:
                 id:
@@ -1763,8 +1754,6 @@ components:
                   minimum: 1
                   description: Publisher ACCOUNT ID, distinct from the owning user ID.
                   format: int64
-                status:
-                  type: string
                 name:
                   type: string
             trust:

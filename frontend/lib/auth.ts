@@ -2,11 +2,13 @@ export type UserRole = "advertiser" | "publisher" | "admin";
 
 export type AccountStatus = "active" | "suspended";
 
-export type CommercialAccount = {
+type AccountIdentity = {
   id: number;
   name: string;
-  status: AccountStatus;
 };
+
+export type PublisherAccount = AccountIdentity;
+export type CommercialAccount = AccountIdentity & { status: AccountStatus };
 
 export type User = {
   id: number;
@@ -21,7 +23,7 @@ export type User = {
   permissions: string[];
   admin_role: string | null;
   advertiser_account?: CommercialAccount | null;
-  publisher_account?: CommercialAccount | null;
+  publisher_account?: PublisherAccount | null;
 };
 
 export type AuthResponse = {

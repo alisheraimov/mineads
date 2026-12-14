@@ -257,9 +257,7 @@ class AuthController extends Controller
             return;
         }
 
-        $user->publisherAccount()->firstOrCreate([], [
-            'status' => 'active',
-        ]);
+        $user->publisherAccount()->firstOrCreate();
     }
 
     private function frontendUrl(string $path): string

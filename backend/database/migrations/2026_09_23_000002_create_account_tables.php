@@ -26,7 +26,6 @@ return new class extends Migration
             $table->id();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
             $table->string('name');
-            $table->string('status')->default('active')->index();
             $table->string('currency', 3)->default('USD');
             $table->timestamps();
 

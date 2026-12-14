@@ -26,7 +26,12 @@ class AccountDisplayNameTest extends TestCase
         ])->assertOk()->assertJsonPath("user.{$role}_account.name", 'Profile name');
 
         $this->assertFalse(Schema::hasColumn("{$role}_accounts", 'name'));
-        $this->assertDatabaseHas("{$role}_accounts", ['user_id' => $user->id, 'status' => 'active']);
+        if ($role === 'publisher') {
+            $this->assertFalse(Schema::hasColumn('publisher_accounts', 'status'));
+            $this->assertDatabaseHas('publisher_accounts', ['user_id' => $user->id, 'paused_at' => null]);
+        } else {
+            $this->assertDatabaseHas('advertiser_accounts', ['user_id' => $user->id, 'status' => 'active']);
+        }
     }
 
     public function test_advertiser_profile_rename_updates_cached_dashboard_billing_and_campaign_labels(): void

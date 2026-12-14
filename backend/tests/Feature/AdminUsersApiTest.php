@@ -134,7 +134,7 @@ class AdminUsersApiTest extends TestCase
 
         $this->assertDatabaseHas('users', ['id' => $user->id, 'status' => 'suspended', 'suspension_reason' => 'Abusive traffic', 'suspended_by' => $owner->id]);
         $this->assertDatabaseHas('servers', ['id' => $server->id, 'status' => 'active']);
-        $this->assertDatabaseHas('publisher_accounts', ['id' => $account->id, 'status' => 'active']);
+        $this->assertDatabaseHas('publisher_accounts', ['id' => $account->id, 'paused_at' => null]);
         $this->assertSame(0, $user->tokens()->count());
         $this->assertDatabaseHas('admin_user_events', ['user_id' => $user->id, 'action' => 'suspended']);
     }

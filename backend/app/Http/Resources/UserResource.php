@@ -37,7 +37,6 @@ class UserResource extends JsonResource
             'publisher_account' => $this->whenLoaded('publisherAccount', fn () => $this->publisherAccount ? [
                 'id' => $this->publisherAccount->id,
                 'name' => $this->name,
-                'status' => $this->publisherAccount->status,
             ] : null),
         ];
     }

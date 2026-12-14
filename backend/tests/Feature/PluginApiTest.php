@@ -324,7 +324,7 @@ class PluginApiTest extends TestCase
     }
 
     #[DataProvider('disabledPublisherStatuses')]
-    public function test_suspension_stops_ads_and_disables_plugin_until_restored(string $publisherStatus, string $userStatus, string $serverStatus): void
+    public function test_suspension_stops_ads_and_disables_plugin_until_restored(bool $paused, string $userStatus, string $serverStatus): void
     {
         [$apiToken, $server] = $this->activatedServer();
         $publisher = $server->publisherAccount;
@@ -352,7 +352,7 @@ class PluginApiTest extends TestCase
         $this->postJson('/api/plugin/v1/ads/request', $payload, $headers)
             ->assertOk()->assertJsonPath('decisions.0.decision', 'serve');
 
-        $publisher->update(['status' => $publisherStatus]);
+        $publisher->update(['paused_at' => $paused ? now() : null]);
         $publisher->user->update(['status' => $userStatus]);
         $server->update(['status' => $serverStatus]);
 
@@ -373,7 +373,7 @@ class PluginApiTest extends TestCase
             ->assertJsonPath('config.placements.chat.enabled', false);
         $this->assertDatabaseHas('server_heartbeats', ['server_id' => $server->id, 'online_players' => 5]);
 
-        $publisher->update(['status' => 'active']);
+        $publisher->update(['paused_at' => null]);
         $publisher->user->update(['status' => 'active']);
         $server->update(['status' => 'active']);
 
@@ -389,9 +389,9 @@ class PluginApiTest extends TestCase
     public static function disabledPublisherStatuses(): array
     {
         return [
-            'suspended publisher account' => ['suspended', 'active', 'active'],
-            'suspended publisher user' => ['active', 'suspended', 'active'],
-            'inactive server' => ['active', 'active', 'inactive'],
+            'paused publisher' => [true, 'active', 'active'],
+            'suspended publisher user' => [false, 'suspended', 'active'],
+            'inactive server' => [false, 'active', 'inactive'],
         ];
     }
 

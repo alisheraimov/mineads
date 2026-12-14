@@ -29,7 +29,7 @@ class MaintainPublisherAllowances extends Command
         }, 'publisher_account_id');
         RawImpressionEvent::whereNotNull('publisher_account_id')->where(function ($q): void {
             $q->where(function ($q): void {
-                $q->where('validation_status', 'pending')->whereIn('publisher_account_id', PublisherAccount::select('id')->where('status', 'active')->whereNull('paused_at'));
+                $q->where('validation_status', 'pending')->whereIn('publisher_account_id', PublisherAccount::select('id')->whereNull('paused_at')->whereRelation('user', 'status', 'active'));
             })->orWhere(function ($q): void {
                 $q->whereIn('validation_status', ['pending', 'review'])->whereIn('publisher_account_id', PublisherAccount::select('id')->where('pause_evidence->reject_held', true));
             });
@@ -47,7 +47,7 @@ class MaintainPublisherAllowances extends Command
 
                         return;
                     }
-                    if ($raw->validation_status === 'pending' && ! $p->paused_at && $p->status === 'active') {
+                    if ($raw->validation_status === 'pending' && ! $p->paused_at && $p->user?->status === 'active') {
                         ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
                     }
                 }, 3);

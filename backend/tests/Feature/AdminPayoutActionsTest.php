@@ -95,7 +95,7 @@ class AdminPayoutActionsTest extends TestCase
 
     #[TestWith(['user_suspended'])]
     #[TestWith(['user_deleted'])]
-    #[TestWith(['account_suspended'])]
+    #[TestWith(['publisher_paused'])]
     public function test_restricted_publishers_keep_history_and_block_payment_actions(string $restriction): void
     {
         $p = $this->payout();
@@ -104,7 +104,7 @@ class AdminPayoutActionsTest extends TestCase
         } elseif ($restriction === 'user_suspended') {
             $p->publisherAccount->user->update(['status' => 'suspended']);
         } else {
-            $p->publisherAccount->update(['status' => 'suspended']);
+            $p->publisherAccount->update(['paused_at' => now()]);
         }
         $this->actingAs($this->admin(), 'sanctum')->getJson('/api/admin/finance/payouts/'.$p->id)->assertOk()->assertJsonPath('data.can_manage', false);
         $this->postJson($this->url($p), ['version' => 1, 'action' => 'failed', 'reason' => 'Blocked'])->assertConflict();

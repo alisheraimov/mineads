@@ -222,7 +222,7 @@ class AdminFinanceService
             'created_at' => $payout->created_at->toISOString(), 'paid_at' => $payout->paid_at?->toISOString(), 'version' => (int) ($payout->version ?? 1),
             'provider' => $payout->provider, 'payment_method' => $payout->payment_method, 'external_reference' => $payout->external_reference ?? $payout->provider_payout_id,
             'reason' => $payout->reason, 'internal_note' => $payout->internal_note,
-            'publisher' => $u ? ['id' => $u->id, 'name' => $u->name, 'deleted' => $u->trashed(), 'status' => $u->trashed() ? 'deleted' : ($u->status === 'suspended' || $p->status === 'suspended' ? 'suspended' : 'active')] : null];
+            'publisher' => $u ? ['id' => $u->id, 'name' => $u->name, 'deleted' => $u->trashed(), 'status' => $u->trashed() ? 'deleted' : $u->status] : null];
     }
 
     public function payoutDetails(Payout $payout, User $viewer, int $page = 1): array

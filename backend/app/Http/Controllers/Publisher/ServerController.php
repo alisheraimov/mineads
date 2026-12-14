@@ -183,7 +183,6 @@ class ServerController extends Controller
     {
         $publisher = $request->user()->publisherAccount;
         abort_unless($publisher, 409, 'Publisher account is not set up.');
-        abort_unless($publisher->status === 'active', 403, 'This publisher account has been suspended.');
 
         return $publisher;
     }

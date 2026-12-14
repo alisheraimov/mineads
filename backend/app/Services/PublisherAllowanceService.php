@@ -31,7 +31,7 @@ class PublisherAllowanceService
     {
         $this->expire($publisher);
         $tier = PublisherTrustTier::find($publisher->publisher_trust_tier_id);
-        if (! $tier || ! $tier->is_active || $publisher->status !== 'active' || $publisher->paused_at) {
+        if (! $tier || ! $tier->is_active || $publisher->paused_at) {
             return null;
         }
         $windows = $this->windows($publisher);

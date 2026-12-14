@@ -285,7 +285,9 @@ class PublisherServersApiTest extends TestCase
 
     public function test_suspended_publisher_cannot_manage_servers(): void
     {
-        $publisher = PublisherAccount::factory()->create(['status' => 'suspended']);
+        $publisher = PublisherAccount::factory()->create(['paused_at' => now()]);
+        $this->actingAs($publisher->user)->getJson('/api/publisher/servers')->assertOk();
+        $publisher->user->update(['status' => 'suspended']);
 
         $this->actingAs($publisher->user)->getJson('/api/publisher/servers')->assertForbidden();
     }

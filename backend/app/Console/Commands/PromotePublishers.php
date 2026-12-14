@@ -17,11 +17,11 @@ class PromotePublishers extends Command
 
     public function handle(PublisherAbuseService $audit): int
     {
-        PublisherAccount::where('automatic_promotion', true)->where('status', 'active')->whereNull('paused_at')->whereNotNull('tier_entered_at')->chunkById(100, function ($publishers) use ($audit): void {
+        PublisherAccount::where('automatic_promotion', true)->whereNull('paused_at')->whereNotNull('tier_entered_at')->chunkById(100, function ($publishers) use ($audit): void {
             foreach ($publishers as $publisher) {
                 DB::transaction(function () use ($publisher, $audit): void {
                     $p = PublisherAccount::lockForUpdate()->findOrFail($publisher->id);
-                    if (! $p->automatic_promotion || $p->status !== 'active' || $p->paused_at || $p->user?->status !== 'active') {
+                    if (! $p->automatic_promotion || $p->paused_at || $p->user?->status !== 'active') {
                         return;
                     }
                     $current = PublisherTrustTier::find($p->publisher_trust_tier_id);
