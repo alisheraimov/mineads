@@ -23,6 +23,7 @@ return new class extends Migration
 
         Schema::table('ad_deliveries', function (Blueprint $table) {
             $table->foreignId('country_rate_id')->nullable()->after('creative_id')->constrained()->nullOnDelete();
+            $table->unsignedBigInteger('cpm_micros')->nullable()->after('country_rate_id');
         });
     }
 

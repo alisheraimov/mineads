@@ -29,7 +29,7 @@ class MaintainPublisherAllowances extends Command
         }, 'publisher_account_id');
         RawImpressionEvent::whereNotNull('publisher_account_id')->where(function ($q): void {
             $q->where(function ($q): void {
-                $q->where('validation_status', 'pending')->whereIn('publisher_account_id', PublisherAccount::select('id')->where('status', 'active')->whereNull('serving_paused_at')->whereNull('review_hold_at'));
+                $q->where('validation_status', 'pending')->whereIn('publisher_account_id', PublisherAccount::select('id')->where('status', 'active')->whereNull('paused_at'));
             })->orWhere(function ($q): void {
                 $q->whereIn('validation_status', ['pending', 'review'])->whereIn('publisher_account_id', PublisherAccount::select('id')->where('pause_evidence->reject_held', true));
             });
@@ -41,13 +41,13 @@ class MaintainPublisherAllowances extends Command
                     if (! $p || ! $raw || ! in_array($raw->validation_status, ['pending', 'review'], true)) {
                         return;
                     }
-                    if (($p->pause_evidence['reject_held'] ?? false) && ($raw->publisher_held || $p->review_hold_at)) {
+                    if (($p->pause_evidence['reject_held'] ?? false) && ($raw->publisher_held || $p->paused_at)) {
                         $raw->update(['validation_status' => 'invalid', 'invalid_reason' => 'publisher_abuse_confirmed', 'validated_at' => now(), 'publisher_held' => false]);
                         $allowances->settle($p, $raw, false);
 
                         return;
                     }
-                    if ($raw->validation_status === 'pending' && ! $p->review_hold_at && ! $p->serving_paused_at && $p->status === 'active') {
+                    if ($raw->validation_status === 'pending' && ! $p->paused_at && $p->status === 'active') {
                         ValidateRawImpressionEvent::dispatch($raw->id)->afterCommit();
                     }
                 }, 3);

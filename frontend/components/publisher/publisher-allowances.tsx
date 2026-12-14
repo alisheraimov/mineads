@@ -84,10 +84,10 @@ export function PublisherAllowances({ trust }: { trust: PublisherTrust }) {
   return <section aria-label="Publisher allowances" className="space-y-5 rounded-lg border bg-card p-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">Ad allowance</h2><Badge variant="secondary">{trust.tier?.name ?? "Tier unavailable"}</Badge></div>
-      <span className="text-xs text-muted-foreground">{trust.serving_paused_at ? "Serving paused for review" : trust.review_hold_at ? "Earnings held for review" : "Across all servers"}</span>
+      <span className="text-xs text-muted-foreground">{trust.paused_at ? "Publisher paused" : "Across all servers"}</span>
     </div>
     {!trust.tier && <p role="alert" className="text-sm text-destructive">Ad delivery is unavailable. Contact support.</p>}
-    {trust.serving_paused_at && <p role="status" className="text-sm">Ad serving is paused while we review your traffic. Your account remains available.</p>}
+    {trust.paused_at && <p role="status" className="text-sm">Ad delivery, impression reporting, earnings settlement and payouts are paused across all servers.</p>}
     <div className="grid gap-6 sm:grid-cols-2 sm:gap-8">
       {(["hour", "day"] as const).map(kind => {
         const usage = trust.usage[kind];
@@ -104,6 +104,6 @@ export function PublisherAllowances({ trust }: { trust: PublisherTrust }) {
     {financial && <div className="border-t pt-4">
       <AllowanceBar compact label="Advertiser spend allowance" limit={financial.limit} used={financial.billed_today} reserved={financial.outstanding} remaining={financial.remaining} format={money} reservedDescription="This limits advertiser charges, not your earnings. Reserved funds cover pending deliveries and reports, including earlier days. Only unused capacity or rejected reports release those funds; midnight does not clear outstanding reservations." />
     </div>}
-    {!trust.serving_paused_at && (trust.usage.hour.remaining === 0 || trust.usage.day.remaining === 0 || financial?.remaining === 0) && <p role="status" className="text-sm">Your current allowance has been reached. Ads resume when capacity becomes available.</p>}
+    {!trust.paused_at && (trust.usage.hour.remaining === 0 || trust.usage.day.remaining === 0 || financial?.remaining === 0) && <p role="status" className="text-sm">Your current allowance has been reached. Ads resume when capacity becomes available.</p>}
   </section>;
 }

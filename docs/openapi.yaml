@@ -218,8 +218,8 @@ paths:
         its five-minute deadline. Player hashes are deduplicated within each report and against
         earlier accepted reports for the same delivery. An over-capacity report is rejected in full
         and may contribute to an abuse pause. Accepted reports consume allowance even if
-        subsequently invalid. New reports are rejected if the publisher or its user is inactive,
-        serving is paused, or the publisher is on review hold. This rejection consumes no
+        subsequently invalid. New reports are rejected if the publisher or its user is inactive
+        or the publisher is paused. This rejection consumes no
         reserved slots.
         Only validated, permitted impressions become billable.
         If the request returns a 5xx or no response, retry the whole batch with the same report IDs
@@ -271,7 +271,7 @@ paths:
       description: >-
         Requires an active authenticated publisher. Returns earnings, activity and publisher-wide UTC
         usage windows. Outstanding financial reservations survive midnight. The dashboard remains
-        accessible during a review pause; available payout is zero while held.
+        accessible during a publisher pause. Available payout is zero while paused.
       operationId: getPublisherDashboard
       security:
         - SanctumBearerAuth: []
@@ -481,10 +481,9 @@ paths:
         - Publisher Trust
       summary: Assign a tier or moderate publisher traffic
       description: >-
-        Requires admin.servers.manage, current trust_version and an audit reason. Serving resume,
-        account reactivation, review clearance and rejection are separate actions. Rejection is
-        processed asynchronously by maintenance and does not reverse historical charges. clear returns
-        held reports to validation; it does not automatically mark them valid or resume serving.
+        Requires admin.servers.manage, current trust_version and an audit reason. Resume restores publisher
+        activity and returns held reports to pending validation. Rejection runs asynchronously
+        without reversing historical charges. Resume is blocked until rejection finishes.
       operationId: updateAdminPublisherTrust
       security:
         - SanctumBearerAuth: []
@@ -510,8 +509,8 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
           description: >-
-            Stale trust version, deleted publisher, resume on an inactive publisher, or rejection
-            without a review/suspension.
+            Stale trust version, deleted publisher, invalid pause transition, rejection without a pause,
+            or attempted resume during report rejection.
         "422":
           $ref: "#/components/responses/ValidationError"
   /admin/finance/payouts/{id}:
@@ -529,9 +528,8 @@ paths:
         - Admin Finance
       summary: Inspect a publisher payout
       description: >-
-        Requires an active, verified admin with admin.finance.view. publisher_review_held explains why
-        an otherwise active publisher cannot be paid; can_manage is false during either a review hold
-        or serving pause.
+        Requires an active, verified admin with admin.finance.view. publisher_paused explains why
+        an otherwise active publisher cannot be paid; can_manage is false while paused.
       operationId: getAdminPayout
       security:
         - SanctumBearerAuth: []
@@ -574,7 +572,7 @@ paths:
       description: >-
         Requires admin.finance.view AND admin.finance.manage and the current payout version. retry
         requires a failed payout; paid, failed and cancelled require pending. All actions are blocked
-        while the publisher is paused, held, suspended or deleted. External payment is performed
+        while the publisher is paused, suspended or deleted. External payment is performed
         outside VoxelAds. Limited to 30 requests per minute.
       operationId: recordAdminPayoutOutcome
       security:
@@ -602,7 +600,7 @@ paths:
           $ref: "#/components/responses/Conflict"
           description: >-
             Stale version, invalid payout state, insufficient released funds, amount below the payout
-            minimum, or publisher not eligible because of a hold, pause, suspension or deletion.
+            minimum, or publisher not eligible because of a pause, suspension or deletion.
         "422":
           $ref: "#/components/responses/ValidationError"
         "429":
@@ -1500,8 +1498,7 @@ components:
         - tier
         - tier_entered_at
         - automatic_promotion
-        - serving_paused_at
-        - review_hold_at
+        - paused_at
         - pause_reason
         - trust_version
         - usage
@@ -1522,26 +1519,18 @@ components:
           type: boolean
           description: >-
             Evaluated hourly, at most one tier per evaluation; time and current-tier validated activity
-            are required. Paused, held, inactive or suspended publishers cannot promote.
-        serving_paused_at:
+            are required. Paused, inactive or suspended publishers cannot promote.
+        paused_at:
           type:
             - string
             - "null"
           format: date-time
-          description: Non-null disables new ad delivery and blocks unpaid payout actions.
-        review_hold_at:
-          type:
-            - string
-            - "null"
-          format: date-time
-          description: >-
-            Non-null holds validation/billing and unsettled earnings. Resuming serving alone does not
-            clear this hold.
+          description: A pause blocks delivery, new reports, validation, settlement, payouts and promotion.
         pause_reason:
           type:
             - string
             - "null"
-          description: Most recent pause reason; may remain after the hold is cleared.
+          description: Reason for the current publisher pause.
         trust_version:
           type: integer
           minimum: 1
@@ -1578,8 +1567,7 @@ components:
                 - active
                 - suspended
       description: >-
-        financial is omitted unless the admin has admin.finance.view. Serving and review holds are
-        independent states.
+        financial is omitted unless the admin has admin.finance.view.
     AdminPublisherTrustResponse:
       type: object
       required:
@@ -1626,16 +1614,15 @@ components:
         action:
           type: string
           enum:
+            - pause
             - resume
-            - clear
             - suspend
             - reactivate
             - reject_held
           description: >-
-            resume clears only serving_paused_at and requires an active publisher; clear releases the
-            review hold and returns held reports to pending validation without resuming serving; suspend
-            blocks serving and sets a review hold; reactivate restores account status only; reject_held
-            schedules batch rejection of reviewed traffic without reversing historical billing.
+            pause stops publisher activity. resume requires an active account and returns held
+            reports to pending validation. suspend also pauses activity. reactivate restores
+            account status only. reject_held schedules batch rejection while remaining paused.
         version:
           type: integer
           description: Current trust_version from the publisher trust response.
@@ -1843,7 +1830,7 @@ components:
                 available_payout_micros:
                   type: integer
                   minimum: 0
-                  description: Zero while serving is paused or earnings are held for review.
+                  description: Zero while the publisher is paused.
                   format: int64
             performance_chart:
               type: array
@@ -1989,7 +1976,7 @@ components:
         - type: object
           required:
             - can_manage
-            - publisher_review_held
+            - publisher_paused
             - balances
             - minimum_micros
             - history
@@ -1998,11 +1985,11 @@ components:
             can_manage:
               type: boolean
               description: >-
-                False while publisher serving is paused or a review hold exists, even for finance
+                False while the publisher is paused, even for finance
                 managers.
-            publisher_review_held:
+            publisher_paused:
               type: boolean
-              description: True if review_hold_at or serving_paused_at is non-null.
+              description: True if paused_at is non-null.
             balances:
               type: object
               required:
@@ -2015,7 +2002,7 @@ components:
                   format: int64
                   description: >-
                     Accounting balance after commitments; may be negative. A positive balance does not
-                    override a review hold.
+                    override a publisher pause.
                 awaiting_micros:
                   type: integer
                   minimum: 0

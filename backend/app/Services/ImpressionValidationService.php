@@ -55,8 +55,8 @@ class ImpressionValidationService
             $delivery = $raw->adDelivery;
             $server = Server::withTrashed()->lockForUpdate()->find($raw->server_id);
 
-            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->serving_paused_at || $publisher->review_hold_at || $raw->publisher_held) {
-                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_review_hold']);
+            if (! $publisher || ! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->paused_at || $raw->publisher_held) {
+                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused']);
 
                 return;
             }
@@ -73,8 +73,8 @@ class ImpressionValidationService
             ]);
 
             app(PublisherAbuseService::class)->evaluate($publisher);
-            if ($decision['status'] === 'valid' && $publisher->review_hold_at) {
-                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_review_hold', 'validated_at' => null]);
+            if ($decision['status'] === 'valid' && $publisher->paused_at) {
+                $raw->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused', 'validated_at' => null]);
 
                 return;
             }

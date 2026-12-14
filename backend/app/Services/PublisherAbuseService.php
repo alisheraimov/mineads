@@ -29,7 +29,7 @@ class PublisherAbuseService
 
     public function evaluate(PublisherAccount $p): void
     {
-        if ($p->review_hold_at) {
+        if ($p->paused_at) {
             return;
         }
         $q = RawImpressionEvent::where('publisher_account_id', $p->id)->where('validated_at', '>=', now()->subMinutes(config('publisher-trust.invalid_minutes')))->where(function ($query): void {
@@ -49,11 +49,11 @@ class PublisherAbuseService
 
     public function pause(PublisherAccount $p, string $reason, array $evidence): void
     {
-        if ($p->review_hold_at) {
+        if ($p->paused_at) {
             return;
         }
-        $p->update(['serving_paused_at' => now(), 'review_hold_at' => now(), 'pause_reason' => $reason, 'pause_evidence' => $evidence, 'trust_version' => $p->trust_version + 1]);
-        RawImpressionEvent::where('publisher_account_id', $p->id)->where('validation_status', 'pending')->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_review_hold']);
+        $p->update(['paused_at' => now(), 'pause_reason' => $reason, 'pause_evidence' => $evidence, 'trust_version' => $p->trust_version + 1]);
+        RawImpressionEvent::where('publisher_account_id', $p->id)->where('validation_status', 'pending')->update(['validation_status' => 'review', 'publisher_held' => true, 'invalid_reason' => 'publisher_paused']);
         $this->record($p, 'publisher_abuse_paused', ['reason' => $reason, 'evidence' => $evidence]);
     }
 }

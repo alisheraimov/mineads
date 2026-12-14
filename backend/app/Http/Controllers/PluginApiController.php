@@ -304,7 +304,7 @@ class PluginApiController extends Controller
             if ($delivery->expires_at && now()->gte($delivery->expires_at)) {
                 return ['status' => 'rejected', 'code' => 'token_expired'];
             }
-            if (! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->serving_paused_at || $publisher->review_hold_at) {
+            if (! $user || $user->trashed() || $user->status !== 'active' || $publisher->status !== 'active' || $publisher->paused_at) {
                 return ['status' => 'rejected', 'code' => 'publisher_ineligible'];
             }
 
@@ -411,7 +411,7 @@ class PluginApiController extends Controller
             && $server->review_status === 'approved'
             && $server->activated_at !== null
             && $publisher?->status === 'active'
-            && ! $publisher->serving_paused_at
+            && ! $publisher->paused_at
             && $publisher->user?->status === 'active';
     }
 

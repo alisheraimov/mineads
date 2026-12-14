@@ -22,7 +22,7 @@ class PublisherAccount extends Model
 
     protected function casts(): array
     {
-        return ['tier_entered_at' => 'datetime', 'serving_paused_at' => 'datetime', 'review_hold_at' => 'datetime', 'pause_evidence' => 'array', 'automatic_promotion' => 'boolean', 'outstanding_charge_micros' => 'integer', 'trust_version' => 'integer'];
+        return ['tier_entered_at' => 'datetime', 'paused_at' => 'datetime', 'pause_evidence' => 'array', 'automatic_promotion' => 'boolean', 'outstanding_charge_micros' => 'integer', 'trust_version' => 'integer'];
     }
 
     public function user(): BelongsTo

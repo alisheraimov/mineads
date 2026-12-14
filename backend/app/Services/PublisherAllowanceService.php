@@ -31,7 +31,7 @@ class PublisherAllowanceService
     {
         $this->expire($publisher);
         $tier = PublisherTrustTier::find($publisher->publisher_trust_tier_id);
-        if (! $tier || ! $tier->is_active || $publisher->status !== 'active' || $publisher->serving_paused_at) {
+        if (! $tier || ! $tier->is_active || $publisher->status !== 'active' || $publisher->paused_at) {
             return null;
         }
         $windows = $this->windows($publisher);
@@ -98,7 +98,7 @@ class PublisherAllowanceService
                 $usage[$kind] = ['limit' => $limit, 'reserved' => (int) $w->reserved_impressions, 'used' => (int) $w->consumed_impressions, 'remaining' => max(0, $limit - $w->reserved_impressions - $w->consumed_impressions), 'resets_at' => CarbonImmutable::parse($w->ends_at, 'UTC')->toISOString()];
             }
 
-            return ['tier' => $tier, 'tier_entered_at' => $p->tier_entered_at?->toISOString(), 'automatic_promotion' => $p->automatic_promotion, 'serving_paused_at' => $p->serving_paused_at?->toISOString(), 'review_hold_at' => $p->review_hold_at?->toISOString(), 'pause_reason' => $p->pause_reason, 'trust_version' => $p->trust_version, 'usage' => $usage, 'financial' => ['limit' => $tier?->daily_charge_micros ?? 0, 'billed_today' => (int) $windows['day']->billed_micros, 'outstanding' => (int) $p->outstanding_charge_micros, 'remaining' => max(0, ($tier?->daily_charge_micros ?? 0) - $windows['day']->billed_micros - $p->outstanding_charge_micros)]];
+            return ['tier' => $tier, 'tier_entered_at' => $p->tier_entered_at?->toISOString(), 'automatic_promotion' => $p->automatic_promotion, 'paused_at' => $p->paused_at?->toISOString(), 'pause_reason' => $p->pause_reason, 'trust_version' => $p->trust_version, 'usage' => $usage, 'financial' => ['limit' => $tier?->daily_charge_micros ?? 0, 'billed_today' => (int) $windows['day']->billed_micros, 'outstanding' => (int) $p->outstanding_charge_micros, 'remaining' => max(0, ($tier?->daily_charge_micros ?? 0) - $windows['day']->billed_micros - $p->outstanding_charge_micros)]];
         }, 3);
     }
 }

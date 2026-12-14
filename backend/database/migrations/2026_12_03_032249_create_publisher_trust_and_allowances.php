@@ -31,8 +31,7 @@ return new class extends Migration
             $t->foreignId('publisher_trust_tier_id')->nullable()->default(1)->constrained('publisher_trust_tiers')->restrictOnDelete();
             $t->timestamp('tier_entered_at')->nullable();
             $t->boolean('automatic_promotion')->default(true);
-            $t->timestamp('serving_paused_at')->nullable();
-            $t->timestamp('review_hold_at')->nullable();
+            $t->timestamp('paused_at')->nullable();
             $t->string('pause_reason')->nullable();
             $t->json('pause_evidence')->nullable();
             $t->unsignedBigInteger('outstanding_charge_micros')->default(0);
@@ -91,7 +90,7 @@ return new class extends Migration
         Schema::dropIfExists('publisher_usage_windows');
         Schema::table('publisher_accounts', function (Blueprint $t): void {
             $t->dropForeign(['publisher_trust_tier_id']);
-            $t->dropColumn(['publisher_trust_tier_id', 'tier_entered_at', 'automatic_promotion', 'serving_paused_at', 'review_hold_at', 'pause_reason', 'pause_evidence', 'outstanding_charge_micros', 'trust_version']);
+            $t->dropColumn(['publisher_trust_tier_id', 'tier_entered_at', 'automatic_promotion', 'paused_at', 'pause_reason', 'pause_evidence', 'outstanding_charge_micros', 'trust_version']);
         });
         Schema::dropIfExists('publisher_trust_tiers');
     }

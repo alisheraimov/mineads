@@ -112,7 +112,7 @@ class PublisherAllowancesTest extends TestCase
         $this->postJson('/api/plugin/v1/ads/request', $payload, $headers)->assertOk()->assertJsonPath('decisions.0.decision', 'serve');
         $this->postJson('/api/plugin/v1/ads/request', $payload, $headers)->assertOk()->assertJsonPath('decisions.0.decision', 'no_fill')->assertJsonPath('decisions.0.reason', 'publisher_allowance_exhausted');
         $this->assertDatabaseCount('publisher_delivery_reservations', 1);
-        $this->assertNull($d->server->publisherAccount->fresh()->serving_paused_at);
+        $this->assertNull($d->server->publisherAccount->fresh()->paused_at);
     }
 
     public function test_shared_caps_apply_across_servers_and_expiry_releases_only_unused_capacity(): void
@@ -227,8 +227,7 @@ class PublisherAllowancesTest extends TestCase
 
     #[TestWith(['publisher_inactive'])]
     #[TestWith(['user_inactive'])]
-    #[TestWith(['serving_paused'])]
-    #[TestWith(['review_hold'])]
+    #[TestWith(['paused'])]
     public function test_impression_report_rejects_ineligible_publishers_without_consuming_slots(string $restriction): void
     {
         $delivery = $this->delivery(count: 1);
@@ -239,8 +238,7 @@ class PublisherAllowancesTest extends TestCase
         match ($restriction) {
             'publisher_inactive' => $publisher->update(['status' => 'suspended']),
             'user_inactive' => $publisher->user->update(['status' => 'suspended']),
-            'serving_paused' => $publisher->update(['serving_paused_at' => now()]),
-            'review_hold' => $publisher->update(['review_hold_at' => now()]),
+            'paused' => $publisher->update(['paused_at' => now()]),
         };
 
         $this->report($delivery, ['a'])->assertOk()
@@ -287,7 +285,7 @@ class PublisherAllowancesTest extends TestCase
         $this->assertNotNull($this->reserve($this->delivery($p, 3)));
     }
 
-    public function test_abuse_pause_requires_distinct_deliveries_and_hold_survives_serving_resume(): void
+    public function test_abuse_pause_requires_distinct_deliveries_and_resume_releases_reports(): void
     {
         $d = $this->delivery(count: 2);
         $p = $d->server->publisherAccount;
@@ -297,13 +295,13 @@ class PublisherAllowancesTest extends TestCase
         for ($i = 0; $i < 3; $i++) {
             $this->report($d, ['b', 'c'])->assertOk()->assertJsonPath('results.0.code', 'reservation_exceeded');
         }
-        $this->assertNull($p->fresh()->serving_paused_at);
+        $this->assertNull($p->fresh()->paused_at);
         foreach (range(1, 2) as $i) {
             $other = $this->delivery($p, 1);
             $this->reserve($other);
             $this->report($other, ['a', 'b'])->assertOk()->assertJsonPath('results.0.code', 'reservation_exceeded');
         }
-        $this->assertNotNull($p->fresh()->review_hold_at);
+        $this->assertNotNull($p->fresh()->paused_at);
         $this->report($d, ['b'])->assertOk()->assertJsonPath('results.0.code', 'publisher_ineligible');
         $this->reportBatch($d->server, [$acceptedReport])->assertOk()->assertExactJson($original->json());
         $raw = RawImpressionEvent::first();
@@ -311,10 +309,9 @@ class PublisherAllowancesTest extends TestCase
         $this->assertDatabaseCount('validated_impressions', 0);
         $this->actingAs($this->admin(), 'sanctum');
         $this->trustAction($p, 'resume')->assertOk();
-        $this->assertNull($p->fresh()->serving_paused_at);
-        $this->assertNotNull($p->fresh()->review_hold_at);
-        $this->report($d, ['b'])->assertOk()->assertJsonPath('results.0.code', 'publisher_ineligible');
-        $this->trustAction($p, 'clear')->assertOk();
+        $this->assertNull($p->fresh()->paused_at);
+        $this->assertSame('pending', $raw->fresh()->validation_status);
+        $this->assertFalse($raw->fresh()->publisher_held);
         app(ImpressionValidationService::class)->validate($raw->id);
         $this->assertDatabaseCount('validated_impressions', 1);
     }
@@ -343,10 +340,10 @@ class PublisherAllowancesTest extends TestCase
             RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'player_session_id' => null, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => $reason, 'validated_at' => now()]);
         }
         DB::transaction(fn () => app(PublisherAbuseService::class)->evaluate(PublisherAccount::lockForUpdate()->find($p->id)));
-        $this->assertNull($p->fresh()->review_hold_at);
+        $this->assertNull($p->fresh()->paused_at);
         RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'player_session_id' => null, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => 'received_before_display', 'validated_at' => now()]);
         DB::transaction(fn () => app(PublisherAbuseService::class)->evaluate(PublisherAccount::lockForUpdate()->find($p->id)));
-        $this->assertNotNull($p->fresh()->review_hold_at);
+        $this->assertNotNull($p->fresh()->paused_at);
     }
 
     public function test_promotion_requires_time_and_current_tier_activity_and_advances_only_once(): void
@@ -371,9 +368,21 @@ class PublisherAllowancesTest extends TestCase
         PublisherTrustTier::where('position', 1)->update(['minimum_valid_impressions' => 0]);
         $this->artisan('publishers:promote')->assertSuccessful();
         $this->assertSame(1, $p->fresh()->publisher_trust_tier_id);
-        $p->update(['automatic_promotion' => true, 'review_hold_at' => now()]);
+        $p->update(['automatic_promotion' => true, 'paused_at' => now()]);
         $this->artisan('publishers:promote')->assertSuccessful();
         $this->assertSame(1, $p->fresh()->publisher_trust_tier_id);
+    }
+
+    public function test_reactivation_leaves_publisher_paused_until_resumed(): void
+    {
+        $this->actingAs($this->admin(), 'sanctum');
+        $p = PublisherAccount::factory()->create();
+        $this->trustAction($p, 'suspend')->assertOk();
+        $this->trustAction($p, 'resume')->assertConflict();
+        $this->trustAction($p, 'reactivate')->assertOk();
+        $this->assertNotNull($p->fresh()->paused_at);
+        $this->trustAction($p, 'resume')->assertOk()->assertJsonPath('data.paused_at', null);
+        $this->trustAction($p, 'reject_held')->assertConflict();
     }
 
     public function test_maintenance_rejects_held_reports_once_and_recovers_pending_dispatch(): void
@@ -382,13 +391,18 @@ class PublisherAllowancesTest extends TestCase
         $p = $d->server->publisherAccount;
         $this->reserve($d);
         $this->report($d, ['a']);
-        $p->update(['review_hold_at' => now(), 'pause_evidence' => ['reject_held' => true]]);
+        $this->actingAs($this->admin(), 'sanctum');
+        $this->trustAction($p, 'pause')->assertOk();
+        $this->assertNull($this->reserve($this->delivery($p, 1)));
+        $this->trustAction($p, 'reject_held')->assertOk();
+        $this->trustAction($p, 'resume')->assertConflict();
         $this->travel(6)->minutes();
         $this->artisan('publishers:maintain-allowances')->assertSuccessful();
         $this->artisan('publishers:maintain-allowances')->assertSuccessful();
         $this->assertSame('publisher_abuse_confirmed', RawImpressionEvent::first()->invalid_reason);
         $this->assertSame(0, $p->fresh()->outstanding_charge_micros);
-        $p->update(['review_hold_at' => null, 'pause_evidence' => null]);
+        $this->assertNotNull($p->fresh()->paused_at);
+        $this->trustAction($p, 'resume')->assertOk();
         $next = $this->delivery($p, 1);
         $this->reserve($next);
         $this->report($next, ['b']);
@@ -398,10 +412,10 @@ class PublisherAllowancesTest extends TestCase
         Queue::assertPushed(ValidateRawImpressionEvent::class);
     }
 
-    public function test_review_hold_blocks_settlement_and_prepared_payout_actions(): void
+    public function test_pause_blocks_settlement_and_prepared_payout_actions(): void
     {
         $this->travelTo(now()->setDate(2026, 12, 5));
-        $p = PublisherAccount::factory()->create(['review_hold_at' => now()]);
+        $p = PublisherAccount::factory()->create(['paused_at' => now()]);
         $entry = PublisherLedgerEntry::factory()->create(['publisher_account_id' => $p->id, 'server_id' => null, 'type' => 'pending_earning', 'amount_micros' => 60000000, 'created_at' => now()->subMonths(2)]);
         $finance = app(AdminFinanceService::class);
         $heldRow = $finance->ledgerRows($finance->ledgerQuery('publisher', ['held' => true]), 'publisher')->first();
@@ -409,10 +423,10 @@ class PublisherAllowancesTest extends TestCase
         app(PublisherPayoutService::class)->prepare();
         $this->assertSame('pending_earning', $entry->fresh()->type);
         $this->assertDatabaseCount('payouts', 0);
-        $p->update(['review_hold_at' => null]);
+        $p->update(['paused_at' => null]);
         app(PublisherPayoutService::class)->prepare();
         $payout = Payout::firstOrFail();
-        $p->update(['review_hold_at' => now()]);
+        $p->update(['paused_at' => now()]);
         $this->actingAs($this->admin(), 'sanctum')->postJson('/api/admin/finance/payouts/'.$payout->id.'/actions', ['version' => 1, 'action' => 'paid', 'payment_method' => 'bank_transfer', 'external_reference' => 'test', 'paid_at' => now()->format('Y-m-d\TH:i:s\Z')])->assertStatus(409);
     }
 
@@ -427,7 +441,7 @@ class PublisherAllowancesTest extends TestCase
         $this->putJson('/api/admin/publisher-trust-tiers/1', [...$payload, 'hourly_impressions' => 100])->assertOk();
         $this->putJson('/api/admin/publisher-trust-tiers/1', $payload)->assertStatus(409);
         $this->postJson('/api/admin/publishers/'.$p->user_id.'/trust', ['action' => 'tier', 'version' => 1, 'tier_id' => 2, 'automatic_promotion' => false, 'reason' => 'Verified publisher'])->assertOk();
-        $this->trustAction($p, 'resume')->assertOk();
+        $this->trustAction($p, 'resume')->assertConflict();
         $this->assertSame(2, $p->fresh()->publisher_trust_tier_id);
         $this->assertFalse($p->fresh()->automatic_promotion);
     }
