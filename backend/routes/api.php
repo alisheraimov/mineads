@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\FinanceController;
 use App\Http\Controllers\Admin\PublisherController;
 use App\Http\Controllers\Admin\PublisherTrustController;
 use App\Http\Controllers\Admin\PublisherTrustTierController;
+use App\Http\Controllers\Admin\PluginReleaseController;
 use App\Http\Controllers\Admin\ServerController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Advertiser\BillingController;
@@ -26,6 +27,10 @@ Route::get('/server-categories', ServerCategoryController::class)
     ->middleware(['auth:sanctum', 'active']);
 
 Route::prefix('admin')->middleware(['auth:sanctum', 'active', 'admin', 'verified'])->group(function () {
+    Route::get('/plugin-releases', [PluginReleaseController::class, 'index']);
+    Route::post('/plugin-releases', [PluginReleaseController::class, 'store'])->middleware('throttle:10,1');
+    Route::put('/plugin-releases/minimum', [PluginReleaseController::class, 'minimum']);
+    Route::get('/plugin-releases/{id}/download', [PluginReleaseController::class, 'download'])->whereNumber('id');
     Route::get('/finance', [FinanceController::class, 'overview']);
     Route::get('/finance/options', [FinanceController::class, 'options']);
     Route::get('/finance/ledgers/{kind}', [FinanceController::class, 'ledger'])->whereIn('kind', ['advertiser', 'publisher']);

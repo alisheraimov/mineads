@@ -28,7 +28,7 @@ export function AdminShell({ children, requiredPermission = "admin.users.view" }
       if (data.status !== "active") { router.replace("/account-suspended"); return; }
       if (data.role !== "admin") { router.replace(data.role === "publisher" ? "/publisher" : "/advertiser"); return; }
       if (!data.email_verified_at) { router.replace("/verify-email?email=" + encodeURIComponent(data.email)); return; }
-      if (!adminCan(data, requiredPermission) && !(requiredPermission === "admin.creatives.view" && adminCan(data, "admin.creatives.review"))) { router.replace(adminHome(data)); return; }
+      if (!adminCan(data, requiredPermission) && !(requiredPermission === "admin.creatives.view" && adminCan(data, "admin.creatives.review")) && !(requiredPermission === "admin.plugins.view" && adminCan(data, "admin.plugins.manage"))) { router.replace(adminHome(data)); return; }
       setUser(data);
     }).catch(() => { if (active) router.replace("/login"); });
     return () => { active = false; };
@@ -48,6 +48,7 @@ export function AdminShell({ children, requiredPermission = "admin.users.view" }
               {adminCan(user, "admin.campaigns.view") && <Link href="/admin/campaigns">Campaigns</Link>}
               {(adminCan(user, "admin.creatives.view") || adminCan(user, "admin.creatives.review")) && <Link href="/admin/creatives">Creatives</Link>}
               {adminCan(user, "admin.rate-tiers.manage") && <Link href="/admin/publisher-tiers">Publisher tiers</Link>}
+              {(adminCan(user, "admin.plugins.view") || adminCan(user, "admin.plugins.manage")) && <Link href="/admin/plugin">Plugin</Link>}
               {adminCan(user, "admin.finance.view") && <Link href="/admin/finance">Finance</Link>}
             </nav>
             {children}

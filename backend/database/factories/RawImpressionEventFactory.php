@@ -3,7 +3,6 @@
 namespace Database\Factories;
 
 use App\Models\AdDelivery;
-use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
@@ -41,7 +40,6 @@ class RawImpressionEventFactory extends Factory
         return [
             'ad_delivery_id' => AdDelivery::factory(),
             'server_id' => Server::factory(),
-            'player_session_id' => PlayerSession::factory(),
             'player_hash' => $playerHash,
             'displayed_at' => now()->subMinutes(fake()->numberBetween(1, 120)),
             'received_at' => now()->subMinutes(fake()->numberBetween(1, 119)),

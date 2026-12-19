@@ -7,7 +7,6 @@ use App\Models\AdCreative;
 use App\Models\AdDelivery;
 use App\Models\Campaign;
 use App\Models\CountryRate;
-use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
@@ -145,26 +144,25 @@ class PluginApiController extends Controller
             'audiences.*.country' => ['nullable', 'string', 'size:2'],
             'audiences.*.language' => ['required', 'string', 'max:16'],
             'audiences.*.eligible_player_count' => ['required', 'integer', 'min:0', 'max:100000'],
-            'audiences.*.players' => ['nullable', 'array', 'max:250'],
-            'audiences.*.players.*.player_session_id' => ['required_with:audiences.*.players', 'string', 'max:128'],
-            'audiences.*.players.*.player_hash' => ['required_with:audiences.*.players', 'string', 'max:128'],
         ]);
 
-        $decisions = DB::transaction(function () use ($server, $data) {
+        $minimumVersion = DB::table('plugin_settings')->where('id', 1)->value('minimum_version');
+        $decisions = DB::transaction(function () use ($server, $data, $minimumVersion) {
             User::withTrashed()->lockForUpdate()->find($server->publisherAccount->user_id);
             $publisher = PublisherAccount::lockForUpdate()->findOrFail($server->publisher_account_id);
             $server = Server::query()->lockForUpdate()->findOrFail($server->id);
             $server->setRelation('publisherAccount', $publisher);
 
-            return collect($data['audiences'])->map(function (array $audience) use ($server, $data) {
+            return collect($data['audiences'])->map(function (array $audience) use ($server, $data, $minimumVersion) {
                 $country = isset($audience['country']) ? strtoupper($audience['country']) : null;
                 $language = strtolower($audience['language']);
                 $eligiblePlayerCount = (int) $audience['eligible_player_count'];
 
-                $this->upsertPlayerSessions($server, $audience['players'] ?? [], $country, $language);
 
-                if ($eligiblePlayerCount < 1 || ! $this->adServingEnabled($server)) {
-                    return $this->recordNoFill($server, $data['placement'], $audience, $country, $language);
+                if ($eligiblePlayerCount < 1 || ! $this->adServingEnabled($server, $minimumVersion)) {
+                    $reason = $this->pluginVersionUnsupported($server, $minimumVersion) ? 'plugin_version_unsupported' : 'no_eligible_campaign';
+
+                    return $this->recordNoFill($server, $data['placement'], $audience, $country, $language, $reason);
                 }
 
                 $countryRate = CountryRate::forCountry($country);
@@ -267,7 +265,6 @@ class PluginApiController extends Controller
             'displayed_at' => ['required', 'date'],
             'players' => ['required', 'array', 'list', 'min:1'],
             'players.*' => ['required', 'array'],
-            'players.*.player_session_id' => ['nullable', 'string', 'max:128'],
             'players.*.player_hash' => ['required', 'string', 'max:128'],
         ]);
         if ($validator->fails()) {
@@ -280,7 +277,7 @@ class PluginApiController extends Controller
             (int) $data['ad_delivery_id'],
             $tokenHash,
             $data['displayed_at'],
-            array_map(fn (array $player): array => [$player['player_hash'], $player['player_session_id'] ?? null], $data['players']),
+            array_map(fn (array $player): string => $player['player_hash'], $data['players']),
         ]));
 
         return DB::transaction(function () use ($data, $report, $server, $tokenHash, $payloadHash): array {
@@ -322,16 +319,10 @@ class PluginApiController extends Controller
 
                 return ['status' => 'rejected', 'code' => 'reservation_exceeded'];
             }
-            $sessionTokens = $new->pluck('player_session_id')->filter()->uniqueStrict();
-            $sessionIds = $sessionTokens->isEmpty() ? collect() : PlayerSession::where('server_id', $server->id)
-                ->whereIn('session_token', $sessionTokens)
-                ->pluck('id', 'session_token');
-
             foreach ($new as $player) {
                 $raw = RawImpressionEvent::create([
                     'ad_delivery_id' => $delivery->id,
                     'server_id' => $server->id,
-                    'player_session_id' => $sessionIds->get($player['player_session_id'] ?? ''),
                     'player_hash' => $player['player_hash'],
                     'displayed_at' => $data['displayed_at'],
                     'received_at' => now(),
@@ -384,10 +375,12 @@ class PluginApiController extends Controller
 
     private function pluginConfig(Server $server): array
     {
-        $enabled = $this->adServingEnabled($server);
+        $minimumVersion = DB::table('plugin_settings')->where('id', 1)->value('minimum_version');
+        $enabled = $this->adServingEnabled($server, $minimumVersion);
 
         return [
             'enabled' => $enabled,
+            'minimum_plugin_version' => $minimumVersion,
             'placements' => [
                 'chat' => [
                     'enabled' => $enabled,
@@ -403,7 +396,7 @@ class PluginApiController extends Controller
         ];
     }
 
-    private function adServingEnabled(Server $server): bool
+    private function adServingEnabled(Server $server, ?string $minimumVersion): bool
     {
         $publisher = $server->publisherAccount;
 
@@ -412,26 +405,19 @@ class PluginApiController extends Controller
             && $server->activated_at !== null
             && $publisher !== null
             && ! $publisher->paused_at
-            && $publisher->user?->status === 'active';
+            && $publisher->user?->status === 'active'
+            && ! $this->pluginVersionUnsupported($server, $minimumVersion);
     }
 
-    private function upsertPlayerSessions(Server $server, array $players, ?string $country, string $language): void
+    private function pluginVersionUnsupported(Server $server, ?string $minimumVersion): bool
     {
-        foreach ($players as $player) {
-            PlayerSession::query()->updateOrCreate(
-                [
-                    'server_id' => $server->id,
-                    'session_token' => $player['player_session_id'],
-                ],
-                [
-                    'player_hash' => $player['player_hash'],
-                    'country_code' => $country,
-                    'language' => $language,
-                    'joined_at' => now(),
-                    'last_seen_at' => now(),
-                ],
-            );
+        if (! $minimumVersion) {
+            return false;
         }
+
+        $pluginVersion = $server->latestHeartbeat?->plugin_version;
+
+        return ! $pluginVersion || version_compare($pluginVersion, $minimumVersion, '<');
     }
 
     private function findCampaign(Server $server, ?string $country, string $language, CountryRate $countryRate, int $expectedImpressions): ?Campaign

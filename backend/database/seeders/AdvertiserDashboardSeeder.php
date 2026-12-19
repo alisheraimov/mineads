@@ -8,7 +8,6 @@ use App\Models\AdvertiserAccount;
 use App\Models\AdvertiserLedgerEntry;
 use App\Models\Campaign;
 use App\Models\CampaignTarget;
-use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
@@ -159,21 +158,10 @@ class AdvertiserDashboardSeeder extends Seeder
                 ]);
 
                 foreach (range(1, $impressionCount) as $playerIndex) {
-                    $player = PlayerSession::query()->create([
-                        'server_id' => $server->id,
-                        'player_hash' => hash('sha256', "dashboard-seed-player-{$campaign->id}-{$dayOffset}-{$playerIndex}"),
-                        'session_token' => 'ps_dashboard_'.hash('xxh3', "{$campaign->id}-{$dayOffset}-{$playerIndex}"),
-                        'country_code' => 'US',
-                        'language' => 'en',
-                        'joined_at' => $displayedAt->copy()->subMinutes(10),
-                        'last_seen_at' => $displayedAt->copy()->addMinutes(1),
-                    ]);
-
                     $raw = RawImpressionEvent::query()->create([
                         'ad_delivery_id' => $delivery->id,
                         'server_id' => $server->id,
-                        'player_session_id' => $player->id,
-                        'player_hash' => $player->player_hash,
+                        'player_hash' => hash('sha256', "dashboard-seed-player-{$campaign->id}-{$dayOffset}-{$playerIndex}"),
                         'displayed_at' => $displayedAt,
                         'received_at' => $displayedAt->copy()->addSeconds(10),
                         'validation_status' => 'valid',

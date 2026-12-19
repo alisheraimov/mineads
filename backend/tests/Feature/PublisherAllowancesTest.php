@@ -337,11 +337,11 @@ class PublisherAllowancesTest extends TestCase
         $p = $d->server->publisherAccount;
         config(['publisher-trust.invalid_minimum_sample' => 2]);
         foreach (['displayed_before_delivery', 'insufficient_campaign_budget_or_balance', 'missing_recent_heartbeat'] as $reason) {
-            RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'player_session_id' => null, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => $reason, 'validated_at' => now()]);
+            RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => $reason, 'validated_at' => now()]);
         }
         DB::transaction(fn () => app(PublisherAbuseService::class)->evaluate(PublisherAccount::lockForUpdate()->find($p->id)));
         $this->assertNull($p->fresh()->paused_at);
-        RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'player_session_id' => null, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => 'received_before_display', 'validated_at' => now()]);
+        RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'publisher_account_id' => $p->id, 'validation_status' => 'invalid', 'invalid_reason' => 'received_before_display', 'validated_at' => now()]);
         DB::transaction(fn () => app(PublisherAbuseService::class)->evaluate(PublisherAccount::lockForUpdate()->find($p->id)));
         $this->assertNotNull($p->fresh()->paused_at);
     }
@@ -353,7 +353,7 @@ class PublisherAllowancesTest extends TestCase
         PublisherTrustTier::where('position', 2)->update(['minimum_days' => 0, 'minimum_valid_impressions' => 1]);
         $d = $this->delivery($p);
         foreach (range(1, 2) as $i) {
-            RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'player_session_id' => null, 'publisher_account_id' => $p->id, 'received_at' => now(), 'validation_status' => 'valid', 'validated_at' => now()]);
+            RawImpressionEvent::factory()->create(['ad_delivery_id' => $d->id, 'server_id' => $d->server_id, 'publisher_account_id' => $p->id, 'received_at' => now(), 'validation_status' => 'valid', 'validated_at' => now()]);
         }
         $this->artisan('publishers:promote')->assertSuccessful();
         $this->assertSame(2, $p->fresh()->publisher_trust_tier_id);

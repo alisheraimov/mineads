@@ -927,11 +927,16 @@ components:
           $ref: "#/components/schemas/PluginConfig"
     PluginConfig:
       type: object
-      required: [enabled, placements, reporting]
+      required: [enabled, minimum_plugin_version, placements, reporting]
       properties:
         enabled:
           type: boolean
           description: Global switch indicating whether the plugin should serve ads.
+        minimum_plugin_version:
+          type:
+            - string
+            - "null"
+          description: Minimum installed plugin version allowed to serve ads. Older or unreported versions are disabled.
         placements:
           type: object
           required: [chat]
@@ -1034,27 +1039,6 @@ components:
           minimum: 0
           example: 42
           maximum: 100000
-        players:
-          type: array
-          description: >-
-            Optional anonymous player list for server-side frequency capping and validation. May be
-            omitted for MVP simplicity.
-          maxItems: 250
-          items:
-            $ref: "#/components/schemas/AudiencePlayer"
-    AudiencePlayer:
-      type: object
-      description: Optional anonymous player identity included in an ad request for validation/frequency-cap use.
-      required: [player_session_id, player_hash]
-      properties:
-        player_session_id:
-          type: string
-          description: Plugin-generated session identifier for this player connection. Do not send raw Minecraft UUIDs.
-          example: ps_01J
-        player_hash:
-          type: string
-          description: Stable hashed player identifier. Should be derived from the Minecraft UUID using a privacy-preserving hash/HMAC.
-          example: 9f86d081884c7d659a2feaa0c55ad015
     AdResponse:
       type: object
       required: [decisions]
@@ -1222,13 +1206,6 @@ components:
       required:
         - player_hash
       properties:
-        player_session_id:
-          type:
-            - string
-            - "null"
-          maxLength: 128
-          description: Optional plugin-generated session identifier previously sent in the ad request.
-          example: ps_01J
         player_hash:
           type: string
           minLength: 1

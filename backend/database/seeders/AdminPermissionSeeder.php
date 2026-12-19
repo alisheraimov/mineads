@@ -50,6 +50,8 @@ class AdminPermissionSeeder extends Seeder
                 'admin.creatives.review',
                 'admin.servers.view',
                 'admin.servers.manage',
+                'admin.plugins.view',
+                'admin.plugins.manage',
                 'admin.analytics.view',
             ]);
 

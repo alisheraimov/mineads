@@ -158,28 +158,6 @@ Table server_heartbeats {
   }
 }
 
-Table player_sessions {
-  id bigint [pk, increment]
-  server_id bigint [not null]
-  player_hash varchar(128)
-  session_token varchar(128) [unique]
-  country_code varchar(2) [null]
-  language varchar(16) [null]
-  joined_at timestamp
-  last_seen_at timestamp [null]
-  created_at timestamp [null]
-  updated_at timestamp [null]
-
-  indexes {
-    country_code
-    language
-    joined_at
-    last_seen_at
-    (server_id, player_hash)
-    (server_id, country_code, language)
-  }
-}
-
 Table ad_deliveries {
   id bigint [pk, increment]
   server_id bigint [not null]
@@ -227,7 +205,6 @@ Table raw_impression_events {
   id bigint [pk, increment]
   ad_delivery_id bigint [not null]
   server_id bigint [not null]
-  player_session_id bigint [null]
   player_hash varchar(128)
   displayed_at timestamp
   received_at timestamp [not null, default: `now()`]
@@ -423,7 +400,6 @@ Ref: campaigns.advertiser_account_id > advertiser_accounts.id [delete: cascade]
 Ref: ad_creatives.campaign_id > campaigns.id [delete: cascade]
 Ref: campaign_targets.campaign_id > campaigns.id [delete: cascade]
 Ref: server_heartbeats.server_id > servers.id [delete: cascade]
-Ref: player_sessions.server_id > servers.id [delete: cascade]
 Ref: ad_deliveries.server_id > servers.id [delete: cascade]
 Ref: ad_deliveries.campaign_id > campaigns.id [delete: set null]
 Ref: ad_deliveries.creative_id > ad_creatives.id [delete: set null]
@@ -431,7 +407,6 @@ Ref: ad_deliveries.country_rate_id > country_rates.id [delete: set null]
 Ref: raw_impression_events.ad_delivery_id > ad_deliveries.id [delete: cascade]
 Ref: raw_click_events.ad_delivery_id > ad_deliveries.id [delete: cascade]
 Ref: raw_impression_events.server_id > servers.id [delete: cascade]
-Ref: raw_impression_events.player_session_id > player_sessions.id [delete: set null]
 Ref: validated_impressions.raw_impression_event_id > raw_impression_events.id [delete: cascade]
 Ref: validated_impressions.advertiser_account_id > advertiser_accounts.id [delete: cascade]
 Ref: validated_impressions.publisher_account_id > publisher_accounts.id [delete: cascade]

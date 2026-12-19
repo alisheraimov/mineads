@@ -10,7 +10,6 @@ use App\Models\AdvertiserLedgerEntry;
 use App\Models\Campaign;
 use App\Models\CampaignTarget;
 use App\Models\CountryRate;
-use App\Models\PlayerSession;
 use App\Models\PublisherAccount;
 use App\Models\RawImpressionEvent;
 use App\Models\Server;
@@ -169,8 +168,8 @@ class PluginApiTest extends TestCase
                     'language' => 'en',
                     'eligible_player_count' => 2,
                     'players' => [
-                        ['player_session_id' => 'ps_one', 'player_hash' => hash('sha256', 'player-one')],
-                        ['player_session_id' => 'ps_two', 'player_hash' => hash('sha256', 'player-two')],
+                        ['player_hash' => hash('sha256', 'player-one')],
+                        ['player_hash' => hash('sha256', 'player-two')],
                     ],
                 ],
             ],
@@ -199,8 +198,8 @@ class PluginApiTest extends TestCase
             'impression_token' => $impressionToken,
             'displayed_at' => now()->toISOString(),
             'players' => [
-                ['player_session_id' => 'ps_one', 'player_hash' => hash('sha256', 'player-one')],
-                ['player_session_id' => 'ps_two', 'player_hash' => hash('sha256', 'player-two')],
+                ['player_hash' => hash('sha256', 'player-one')],
+                ['player_hash' => hash('sha256', 'player-two')],
             ],
         ]]], [
             'Authorization' => 'Bearer '.$apiToken,
@@ -559,28 +558,12 @@ class PluginApiTest extends TestCase
             ->assertJsonPath('message', 'Unauthenticated.');
     }
 
-    public function test_stale_player_session_is_invalid_with_its_original_risk_score(): void
-    {
-        $raw = $this->pendingValidationEvent();
-        $session = PlayerSession::factory()->create([
-            'server_id' => $raw->server_id,
-            'player_hash' => $raw->player_hash,
-            'last_seen_at' => $raw->received_at->copy()->subMinutes(16),
-        ]);
-        $raw->update(['player_session_id' => $session->id]);
-
-        app(ImpressionValidationService::class)->validate($raw->id);
-
-        $this->assertInvalidUnbilledImpression($raw, 'stale_player_session', 50);
-    }
-
     public function test_oversized_delivery_remains_invalid_as_each_event_is_processed(): void
     {
         $raw = $this->pendingValidationEvent();
         RawImpressionEvent::factory()->count(3)->create([
             'ad_delivery_id' => $raw->ad_delivery_id,
             'server_id' => $raw->server_id,
-            'player_session_id' => null,
             'displayed_at' => $raw->displayed_at,
             'received_at' => $raw->received_at,
         ]);
@@ -597,7 +580,6 @@ class PluginApiTest extends TestCase
         $raw = $this->pendingValidationEvent();
         RawImpressionEvent::factory()->count(4)->create([
             'player_hash' => $raw->player_hash,
-            'player_session_id' => null,
             'displayed_at' => $raw->displayed_at->copy()->subMinutes(10),
             'validation_status' => 'valid',
         ]);
@@ -679,7 +661,6 @@ class PluginApiTest extends TestCase
         return RawImpressionEvent::factory()->withReservation()->create([
             'ad_delivery_id' => $delivery->id,
             'server_id' => $delivery->server_id,
-            'player_session_id' => null,
             'displayed_at' => now(),
             'received_at' => now(),
         ]);

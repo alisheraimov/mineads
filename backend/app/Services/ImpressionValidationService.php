@@ -44,7 +44,7 @@ class ImpressionValidationService
             $user = User::withTrashed()->lockForUpdate()->find($publisherUserId);
             $publisher = PublisherAccount::lockForUpdate()->find($publisherId);
             $raw = RawImpressionEvent::query()
-                ->with(['adDelivery.campaign', 'playerSession'])
+                ->with('adDelivery.campaign')
                 ->lockForUpdate()
                 ->find($rawImpressionEventId);
 
@@ -138,14 +138,6 @@ class ImpressionValidationService
             return $this->invalid('missing_recent_heartbeat');
         }
 
-        if ($raw->playerSession && (int) $raw->playerSession->server_id !== (int) $raw->server_id) {
-            return $this->invalid('player_session_server_mismatch');
-        }
-
-        if ($raw->playerSession?->last_seen_at && $raw->playerSession->last_seen_at->lt($raw->received_at->copy()->subMinutes(15))) {
-            return $this->invalid('stale_player_session', 50);
-        }
-
         if ($this->deliveryImpressionCount($raw) > ($heartbeat->online_players + self::ONLINE_PLAYER_MARGIN)) {
             return $this->invalid('impressions_exceed_recent_online_players', 70);
         }
@@ -189,7 +181,6 @@ class ImpressionValidationService
                     ->orWhere(function ($query) {
                         $query->where('validation_status', 'invalid')
                             ->whereIn('invalid_reason', [
-                                'stale_player_session',
                                 'impressions_exceed_recent_online_players',
                                 'player_frequency_cap_exceeded',
                             ]);

@@ -34,8 +34,4 @@ class RawImpressionEvent extends Model
         return $this->belongsTo(AdDelivery::class);
     }
 
-    public function playerSession(): BelongsTo
-    {
-        return $this->belongsTo(PlayerSession::class);
-    }
 }

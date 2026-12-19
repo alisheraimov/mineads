@@ -113,9 +113,9 @@ class AdminDashboardApiTest extends TestCase
         ServerHeartbeat::factory()->create(['server_id' => $stale->id, 'received_at' => now()->subSeconds(300)]);
         $overlap = Server::factory()->create();
         $delivery = AdDelivery::factory()->create(['server_id' => $overlap->id, 'campaign_id' => $campaign->id, 'creative_id' => $creative->id]);
-        $sample = RawImpressionEvent::factory()->create(['ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'server_id' => $overlap->id, 'validation_status' => 'invalid', 'validated_at' => now()->subHour()]);
-        RawImpressionEvent::factory()->count(10)->create(['ad_delivery_id' => $sample->ad_delivery_id, 'server_id' => $overlap->id, 'player_session_id' => null, 'validation_status' => 'invalid', 'validated_at' => now()->subHour()]);
-        RawImpressionEvent::factory()->count(89)->create(['ad_delivery_id' => $sample->ad_delivery_id, 'server_id' => $overlap->id, 'player_session_id' => null, 'validation_status' => 'valid', 'validated_at' => now()->subHour()]);
+        $sample = RawImpressionEvent::factory()->create(['ad_delivery_id' => $delivery->id, 'server_id' => $overlap->id, 'validation_status' => 'invalid', 'validated_at' => now()->subHour()]);
+        RawImpressionEvent::factory()->count(10)->create(['ad_delivery_id' => $sample->ad_delivery_id, 'server_id' => $overlap->id, 'validation_status' => 'invalid', 'validated_at' => now()->subHour()]);
+        RawImpressionEvent::factory()->count(89)->create(['ad_delivery_id' => $sample->ad_delivery_id, 'server_id' => $overlap->id, 'validation_status' => 'valid', 'validated_at' => now()->subHour()]);
         Server::factory()->create(['status' => 'suspended']);
         $deletedServer = Server::factory()->create();
         $deletedServer->delete();
@@ -150,8 +150,8 @@ class AdminDashboardApiTest extends TestCase
         $server = Server::factory()->create();
         ServerHeartbeat::factory()->create(['server_id' => $server->id, 'received_at' => now()->subMinute()]);
         $delivery = AdDelivery::factory()->create(['server_id' => $server->id]);
-        $base = RawImpressionEvent::factory()->create(['ad_delivery_id' => $delivery->id, 'player_session_id' => null, 'server_id' => $server->id, 'validation_status' => 'invalid', 'validated_at' => now()->subHours(25)]);
-        $attributes = ['ad_delivery_id' => $base->ad_delivery_id, 'server_id' => $server->id, 'player_session_id' => null, 'validated_at' => now()->subHour()];
+        $base = RawImpressionEvent::factory()->create(['ad_delivery_id' => $delivery->id, 'server_id' => $server->id, 'validation_status' => 'invalid', 'validated_at' => now()->subHours(25)]);
+        $attributes = ['ad_delivery_id' => $base->ad_delivery_id, 'server_id' => $server->id, 'validated_at' => now()->subHour()];
         RawImpressionEvent::factory()->count($invalid)->create([...$attributes, 'validation_status' => 'invalid']);
         if ($total > $invalid) {
             RawImpressionEvent::factory()->count($total - $invalid)->create([...$attributes, 'validation_status' => 'valid']);
