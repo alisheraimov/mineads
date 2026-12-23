@@ -14,7 +14,7 @@ Use VoxelAds to display chat ads on a Minecraft server you operate and earn from
 
 Ads can serve once the server is connected, approved, and enabled and your publisher account is active. Available ads also depend on eligible campaigns matching your audience. From server details you can check connection status, review decisions, and performance.
 
-Open **Payouts** to see pending earnings, eligible balance, the current payout minimum, the hold period, and the estimated payout window. Earnings are based on validated impressions. Payout amounts are shown in USD and dates are shown in UTC. Stripe Connect setup is currently unavailable in the workspace.
+Open **Payouts** to see pending earnings, eligible balance, the current payout minimum, the hold period, and the estimated payout window. Earnings are based on validated impressions. Payout amounts are shown in USD and dates are shown in UTC. Add a payout method and enter the beneficiary details for your selected method. VoxelAds initiates transfers manually.
 
 ## Sample notice for players
 

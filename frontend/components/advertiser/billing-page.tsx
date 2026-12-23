@@ -8,10 +8,10 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  CreditCard,
   RotateCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PaymentFunding } from "./payment-funding";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   Table,
@@ -247,19 +247,7 @@ export function BillingPage() {
               </div>
             )}
           </section>
-          <section id="funding" className="scroll-mt-6 space-y-3 border-t pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-medium">Funding</h2>
-              <Button disabled aria-describedby="funding-status">
-                <CreditCard />
-                Add funds
-              </Button>
-            </div>
-            <p id="funding-status" className="text-sm text-muted-foreground">
-              Online funding is not available yet. Stripe payments will be added
-              later.
-            </p>
-          </section>
+          <PaymentFunding suspended={data.account.status === "suspended"} onApprovedRefresh={() => setReload(value => value + 1)} />
           <AccountDataTime value={data.generated_at} />
         </>
       )}

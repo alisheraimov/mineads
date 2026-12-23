@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Payout;
 use App\Models\PublisherLedgerEntry;
 use App\Services\PublisherBalanceService;
+use App\Services\PublisherPayoutMethodService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,7 +14,7 @@ use Illuminate\Validation\Rule;
 
 class PayoutController extends Controller
 {
-    public function show(Request $request, PublisherBalanceService $balances): JsonResponse
+    public function show(Request $request, PublisherBalanceService $balances, PublisherPayoutMethodService $methods): JsonResponse
     {
         $publisher = $request->user()->publisherAccount()->first();
         abort_unless($publisher, 409, 'Publisher account is not set up.');
@@ -58,11 +59,11 @@ class PayoutController extends Controller
                 'estimated_window_start' => $windowMonth->addDays($holdMin)->toDateString(),
                 'estimated_window_end' => $windowMonth->addDays($holdMax)->toDateString(),
             ],
-            'payout_method' => ['provider' => 'stripe', 'status' => 'not_connected', 'account' => null, 'integration_available' => false],
+            'payout_method' => $methods->publicData($publisher->payoutMethod()->first()),
             'history' => $history->getCollection()->map(fn (Payout $payout): array => [
                 'id' => $payout->id, 'period_start' => $payout->period_start->toDateString(),
                 'period_end' => $payout->period_end->toDateString(), 'amount_micros' => (int) $payout->amount_micros,
-                'status' => $payout->status, 'provider' => $payout->provider,
+                'status' => $payout->status, 'payment_method' => $payout->status === 'paid' ? ($payout->destination_encrypted['method'] ?? null) : null,
                 'created_at' => $payout->created_at->toISOString(),
                 'paid_at' => $payout->status === 'paid' ? $payout->paid_at?->toISOString() : null,
             ])->values(),

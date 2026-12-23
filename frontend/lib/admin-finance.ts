@@ -14,10 +14,11 @@ export const payoutStatuses = ["pending", "failed", "paid", "cancelled"] as cons
 export type PayoutStatus = typeof payoutStatuses[number];
 export type FinancePayout = {
  id: number; amount_micros: number; status: PayoutStatus; period_start: string; period_end: string;
- created_at: string; paid_at: string | null; version: number; provider: string; payment_method: string | null;
+ created_at: string; paid_at: string | null; revision: string; payment_method: string | null;
  external_reference: string | null; reason: string | null; internal_note: string | null; publisher: FinanceIdentity | null;
 };
 export type FinancePayoutDetail = FinancePayout & {
+ destination_current: boolean; can_bind_destination: boolean; destination_method: import("@/lib/publisher-payout-methods").MethodType | null;
  can_manage: boolean; can_cancel?: boolean; publisher_paused?: boolean; balances: { available_micros: number; awaiting_micros: number; reserved_micros: number }; minimum_micros: number;
  history: { id: number; action: string; actor_name: string; created_at: string; details: { from?: string; to?: string; amount_micros?: number; reason?: string | null; external_reference?: string | null; paid_at?: string | null; internal_note?: string | null } }[];
  history_meta: PageMeta;

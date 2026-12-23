@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AdvertiserAccount;
 use App\Models\AdvertiserLedgerEntry;
 use App\Models\ValidatedImpression;
+use App\Services\AdvertiserPaymentService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,7 @@ class BillingController extends Controller
         $input = $request->validate(['page' => ['nullable', 'integer', 'min:1', 'max:1000000']]);
         $page = (int) ($input['page'] ?? 1);
         $snapshot = Cache::remember("advertiser_billing:v1:{$account->id}", 30, fn (): array => $this->snapshot($account));
+        $snapshot['funding_available'] = app(AdvertiserPaymentService::class)->bankInstructions()['available'] && $account->status === 'active';
         $total = count($snapshot['months']);
         $snapshot['months'] = array_slice($snapshot['months'], ($page - 1) * 12, 12);
         $snapshot['pagination'] = ['page' => $page, 'last_page' => max(1, (int) ceil($total / 12)), 'total' => $total];

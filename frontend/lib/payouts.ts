@@ -1,4 +1,5 @@
 import { apiRequest, getToken } from "@/lib/auth";
+import type { PayoutMethod } from "@/lib/publisher-payout-methods";
 
 export const payoutStatuses = ["pending", "failed", "paid", "cancelled"] as const;
 export type PayoutStatus = typeof payoutStatuses[number];
@@ -10,10 +11,10 @@ export type PayoutsData = {
     hold_days_min: number; hold_days_max: number;
     estimated_window_start: string; estimated_window_end: string;
   };
-  payout_method: { provider: "stripe"; status: "not_connected"; account: null; integration_available: false };
+  payout_method: PayoutMethod | null;
   history: {
     id: number; period_start: string; period_end: string; amount_micros: number;
-    status: PayoutStatus; provider: string; created_at: string; paid_at: string | null;
+    status: PayoutStatus; payment_method: string | null; created_at: string; paid_at: string | null;
   }[];
   pagination: { page: number; last_page: number; total: number; per_page: number };
   filter_years: number[];

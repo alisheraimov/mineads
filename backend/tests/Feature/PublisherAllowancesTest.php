@@ -21,7 +21,7 @@ use App\Models\ValidatedImpression;
 use App\Services\AdminFinanceService;
 use App\Services\CampaignBudgetService;
 use App\Services\ImpressionValidationService;
-use App\Services\PayoutReservationService;
+use App\Services\PublisherBalanceService;
 use App\Services\PublisherAbuseService;
 use App\Services\PublisherAllowanceService;
 use App\Services\PublisherPayoutService;
@@ -427,7 +427,7 @@ class PublisherAllowancesTest extends TestCase
         $this->assertSame(0, $p->fresh()->outstanding_charge_micros);
     }
 
-    public function test_reversal_offsets_unpaid_earnings_and_preserves_partially_paid_impressions(): void
+    public function test_reversal_preserves_released_earnings_after_a_paid_payout(): void
     {
         $d = $this->delivery(count: 3);
         $p = $d->server->publisherAccount;
@@ -438,9 +438,7 @@ class PublisherAllowancesTest extends TestCase
         }
         $entries = PublisherLedgerEntry::orderBy('id')->get();
         $entries[0]->update(['type' => 'payable', 'settled_at' => now()]);
-        $entries[1]->update(['type' => 'payable', 'settled_at' => now()]);
-        $paid = Payout::factory()->create(['publisher_account_id' => $p->id, 'status' => 'paid', 'amount_micros' => 500]);
-        DB::table('payout_earnings')->insert(['payout_id' => $paid->id, 'publisher_ledger_entry_id' => $entries[0]->id, 'amount_micros' => 500]);
+        Payout::factory()->create(['publisher_account_id' => $p->id, 'status' => 'paid', 'amount_micros' => 500]);
         $admin = $this->admin();
         $this->actingAs($admin, 'sanctum');
         $preview = $this->trustAction($p, 'pause')->assertOk()->assertJsonPath('data.reversal.paid_count', 1)
@@ -473,13 +471,11 @@ class PublisherAllowancesTest extends TestCase
         $this->assertTrue(app(CampaignBudgetService::class)->canServe($d->campaign, 2000000, 1));
         $this->assertSame(3, app(PublisherAllowanceService::class)->summary($p)['usage']['day']['used']);
         $this->trustAction($p, 'resume')->assertOk();
-        $new = PublisherLedgerEntry::factory()->create(['publisher_account_id' => $p->id, 'type' => 'payable', 'amount_micros' => 1000]);
-        $next = Payout::factory()->create(['publisher_account_id' => $p->id, 'amount_micros' => 1900, 'status' => 'pending']);
-        app(PayoutReservationService::class)->reserve($next, $p->fresh());
-        $this->assertDatabaseHas('payout_earnings', ['payout_id' => $next->id, 'publisher_ledger_entry_id' => $new->id, 'amount_micros' => 1000]);
+        PublisherLedgerEntry::factory()->create(['publisher_account_id' => $p->id, 'type' => 'payable', 'amount_micros' => 1000]);
+        $this->assertSame(1900, app(PublisherBalanceService::class)->rawAvailableMicros($p->fresh()));
     }
 
-    public function test_reversal_is_blocked_when_payout_allocations_or_ledger_links_are_missing(): void
+    public function test_reversal_is_blocked_when_payouts_are_pending_or_ledger_links_are_missing(): void
     {
         $d = $this->delivery(count: 1);
         $p = $d->server->publisherAccount;
@@ -492,10 +488,9 @@ class PublisherAllowancesTest extends TestCase
         $url = '/api/admin/publishers/'.$p->user_id.'/trust';
         $payout = Payout::factory()->create(['publisher_account_id' => $p->id, 'status' => 'processing']);
         $this->postJson($url, $body)->assertConflict();
-        $payout->update(['status' => 'paid']);
-        $this->postJson($url, $body)->assertConflict();
         $payout->update(['status' => 'cancelled']);
         PublisherLedgerEntry::query()->update(['reference_id' => null]);
+        $this->postJson($url, $body)->assertConflict();
         $this->postJson($url, $body)->assertConflict();
         $this->assertDatabaseMissing('admin_user_events', ['action' => 'publisher_impressions_reversed']);
         $this->assertDatabaseMissing('advertiser_ledger_entries', ['reference_type' => 'impression_reversal']);
@@ -516,9 +511,9 @@ class PublisherAllowancesTest extends TestCase
         app(PublisherPayoutService::class)->prepare();
         $payout = Payout::firstOrFail();
         $p->update(['paused_at' => now()]);
-        $this->actingAs($this->admin(), 'sanctum')->postJson('/api/admin/finance/payouts/'.$payout->id.'/actions', ['version' => 1, 'action' => 'paid', 'payment_method' => 'bank_transfer', 'external_reference' => 'test', 'paid_at' => now()->format('Y-m-d\TH:i:s\Z')])->assertStatus(409);
+        $this->actingAs($this->admin(), 'sanctum')->postJson('/api/admin/finance/payouts/'.$payout->id.'/actions', ['revision' => $payout->fresh()->revision(), 'action' => 'paid', 'external_reference' => 'test', 'paid_at' => now()->format('Y-m-d\TH:i:s\Z')])->assertStatus(409);
         $this->getJson('/api/admin/publishers/'.$p->user_id.'/trust')->assertJsonStructure(['data' => ['reversal' => ['blocked']]]);
-        $this->postJson('/api/admin/finance/payouts/'.$payout->id.'/actions', ['version' => 1, 'action' => 'cancelled', 'reason' => 'Unsent'])->assertOk();
+        $this->postJson('/api/admin/finance/payouts/'.$payout->id.'/actions', ['revision' => $payout->fresh()->revision(), 'action' => 'cancelled', 'reason' => 'Unsent'])->assertOk();
         $this->assertSame('cancelled', $payout->fresh()->status);
     }
 

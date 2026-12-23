@@ -13,8 +13,6 @@ class PayoutFactory extends Factory
             'publisher_account_id' => PublisherAccount::factory(),
             'status' => 'pending',
             'amount_micros' => fake()->numberBetween(25, 200) * 1000000,
-            'provider' => 'stripe',
-            'provider_payout_id' => null,
             'period_start' => now()->subMonth()->startOfMonth(),
             'period_end' => now()->subMonth()->endOfMonth(),
             'paid_at' => null,

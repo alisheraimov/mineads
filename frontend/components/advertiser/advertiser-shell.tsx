@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import { AccountHeader } from "@/components/account/account-header";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { getPendingPaymentCount } from "@/lib/advertiser-payments";
 import { User, getCurrentUser, logout, clearToken, adminCan } from "@/lib/auth";
 import { campaignOptions } from "@/lib/campaigns";
 import { formatMicros } from "@/lib/advertiser-format";
@@ -134,6 +136,28 @@ export function AdvertiserSidebar({ balance, workspace = "advertiser", user }: {
 }) {
   const pathname = usePathname();
   const isAdmin = workspace === "admin";
+  const canViewFinance = isAdmin && !!user && adminCan(user, "admin.finance.view");
+  const [pendingPayments, setPendingPayments] = useState(0);
+  useEffect(() => {
+    if (!canViewFinance) return;
+    const controller = new AbortController();
+    const refreshCount = () => {
+      if (document.visibilityState === "hidden") return;
+      getPendingPaymentCount(controller.signal).then(result => {
+        if (!controller.signal.aborted) setPendingPayments(result.count);
+      }).catch(() => {});
+    };
+    refreshCount();
+    const interval = window.setInterval(refreshCount, 60000);
+    document.addEventListener("visibilitychange", refreshCount);
+    window.addEventListener("advertiser-payments-updated", refreshCount);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshCount);
+      window.removeEventListener("advertiser-payments-updated", refreshCount);
+    };
+  }, [canViewFinance, pathname]);
   return (
     <aside className="workspace-sidebar hidden w-[248px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-4 lg:flex">
       <div className="rounded-lg p-2">
@@ -168,7 +192,12 @@ export function AdvertiserSidebar({ balance, workspace = "advertiser", user }: {
           {user && (adminCan(user, "admin.plugins.view") || adminCan(user, "admin.plugins.manage")) && <SidebarLink label="Plugin" href="/admin/plugin" icon={Settings} active={pathname.startsWith("/admin/plugin")} />}
           {(!user || adminCan(user, "admin.finance.view")) && <div>
             <div id="admin-finance-label" className="flex h-9 items-center gap-2 px-2 text-sm font-normal"><SidebarIcon icon={Wallet} active={pathname.startsWith("/admin/finance")} />Finance</div>
-            <div id="admin-finance-navigation" role="group" aria-labelledby="admin-finance-label" className="ml-4 space-y-1 border-l border-sidebar-border pl-3">{[{label:"Overview",href:"/admin/finance"},{label:"Advertiser ledger",href:"/admin/finance/advertiser-ledger"},{label:"Publisher ledger",href:"/admin/finance/publisher-ledger"},{label:"Payouts",href:"/admin/finance/payouts"}].map(item => <Link key={item.href} href={item.href} aria-current={(item.href === "/admin/finance" ? pathname === item.href : pathname.startsWith(item.href)) ? "page" : undefined} className={cn("flex min-h-9 items-center rounded-md px-3 text-sm hover:bg-sidebar-accent", (item.href === "/admin/finance" ? pathname === item.href : pathname.startsWith(item.href)) && "bg-sidebar-foreground/[0.06] text-sidebar-accent-foreground hover:bg-sidebar-foreground/[0.06] dark:bg-sidebar-foreground/10 dark:hover:bg-sidebar-foreground/10")}>{item.label}</Link>)}</div>
+            <div id="admin-finance-navigation" role="group" aria-labelledby="admin-finance-label" className="ml-4 space-y-1 border-l border-sidebar-border pl-3">
+              {[{label:"Overview",href:"/admin/finance"},{label:"Advertiser payments",href:"/admin/finance/advertiser-payments"},{label:"Advertiser ledger",href:"/admin/finance/advertiser-ledger"},{label:"Publisher ledger",href:"/admin/finance/publisher-ledger"},{label:"Payout methods",href:"/admin/finance/payout-methods"},{label:"Payouts",href:"/admin/finance/payouts"}].map(item => <Link key={item.href} href={item.href} aria-current={(item.href === "/admin/finance" ? pathname === item.href : pathname.startsWith(item.href)) ? "page" : undefined} className={cn("flex min-h-9 items-center justify-between gap-2 rounded-md px-3 text-sm hover:bg-sidebar-accent", (item.href === "/admin/finance" ? pathname === item.href : pathname.startsWith(item.href)) && "bg-sidebar-foreground/[0.06] text-sidebar-accent-foreground hover:bg-sidebar-foreground/[0.06] dark:bg-sidebar-foreground/10 dark:hover:bg-sidebar-foreground/10")}>
+                {item.label}
+                {item.href === "/admin/finance/advertiser-payments" && pendingPayments > 0 && <Badge variant="secondary" className="min-w-5 justify-center px-1.5 text-xs" aria-label={`${pendingPayments} pending reviews`}>{pendingPayments.toLocaleString()}</Badge>}
+              </Link>)}
+            </div>
           </div>}
         </> : navItems.map((item) => (
           <SidebarLink

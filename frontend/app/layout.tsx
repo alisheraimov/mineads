@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./legal.css";
 import { Inter } from "next/font/google";
 import { Suspense } from "react";
 import { cn } from "@/lib/utils";

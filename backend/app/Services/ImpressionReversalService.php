@@ -34,11 +34,10 @@ class ImpressionReversalService
 
     private function eligible(PublisherAccount $publisher): Builder
     {
+        $hasPaidPayout = DB::table('payouts')->where('publisher_account_id', $publisher->id)->where('status', 'paid')->exists();
+
         return $this->originals($publisher)->whereNull('v.reversal_event_id')
-            ->whereNotExists(function (Builder $q) {
-                $q->from('payout_earnings as pe')->join('payouts as p', 'p.id', '=', 'pe.payout_id')
-                    ->whereColumn('pe.publisher_ledger_entry_id', 'e.id')->where('p.status', 'paid');
-            });
+            ->when($hasPaidPayout, fn (Builder $q) => $q->where('e.type', 'pending_earning'));
     }
 
     /** @return array<string, int|string|null> */
@@ -50,9 +49,6 @@ class ImpressionReversalService
         }
         if ((clone $payouts)->whereIn('status', ['pending', 'processing'])->exists()) {
             return ['blocked' => 'Resolve outstanding payouts in Finance first. Only cancel a payout if you know no money was sent.'];
-        }
-        if ($payouts->where('status', 'paid')->whereRaw('amount_micros <> (select coalesce(sum(pe.amount_micros), 0) from payout_earnings pe where pe.payout_id = payouts.id)')->exists()) {
-            return ['blocked' => 'Paid earnings cannot be traced completely. Check payout allocations.'];
         }
         $total = DB::table('validated_impressions')->where('publisher_account_id', $publisher->id)->whereNull('reversal_event_id')->count();
         $matched = $this->originals($publisher)->whereNull('v.reversal_event_id')

@@ -9,8 +9,8 @@ use App\Models\PayoutEvent;
 use App\Models\PublisherAccount;
 use App\Models\User;
 use App\Services\AdminFinanceService;
-use App\Services\PayoutReservationService;
 use App\Services\PublisherBalanceService;
+use App\Services\PublisherPayoutMethodService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -118,19 +118,27 @@ class FinanceController extends Controller
         return response()->json(['data' => $this->finance->payoutDetails($this->finance->payoutQuery([])->findOrFail($id), $request->user(), $input['page'] ?? 1), 'permissions' => $this->permissions($request)]);
     }
 
-    public function action(Request $request, int $id, PublisherBalanceService $balances, PayoutReservationService $reservations): JsonResponse
+    public function destination(Request $request, int $id, PublisherPayoutMethodService $methods): JsonResponse
+    {
+        $this->authorize($request, true);
+        $payout = Payout::findOrFail($id);
+        abort_unless($methods->isCurrent($payout), 409, 'The payout destination needs verification or updating.');
+
+        return response()->json(['destination' => $payout->destination_encrypted])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function action(Request $request, int $id, PublisherBalanceService $balances, PublisherPayoutMethodService $methods): JsonResponse
     {
         $this->authorize($request, true);
         $input = $request->validate([
-            'version' => ['required', 'integer', 'min:1'], 'action' => ['required', Rule::in(['paid', 'failed', 'cancelled', 'retry'])],
-            'payment_method' => ['required_if:action,paid', 'nullable', Rule::in(['bank_transfer', 'paypal', 'other'])],
+            'revision' => ['required', 'string', 'size:64'], 'action' => ['required', Rule::in(['paid', 'failed', 'invalid_destination', 'cancelled', 'retry', 'rebind'])],
             'external_reference' => ['required_if:action,paid', 'nullable', 'string', 'max:255'],
             'paid_at' => ['required_if:action,paid', 'nullable', 'date_format:Y-m-d\\TH:i:s\\Z', 'before_or_equal:now'],
-            'reason' => ['required_if:action,failed,cancelled', 'nullable', 'string', 'max:2000'],
+            'reason' => ['required_if:action,failed,invalid_destination,cancelled', 'nullable', 'string', 'max:2000'],
             'internal_note' => ['nullable', 'string', 'max:2000'],
         ]);
         try {
-            DB::transaction(function () use ($request, $id, $input, $balances, $reservations): void {
+            DB::transaction(function () use ($request, $id, $input, $balances, $methods): void {
                 $actor = User::query()->lockForUpdate()->findOrFail($request->user()->id);
                 abort_unless($actor->status === 'active' && $actor->email_verified_at && $actor->adminCan('admin.finance.view') && $actor->adminCan('admin.finance.manage'), 403, 'Your financial permissions changed.');
                 $lookup = Payout::query()->findOrFail($id);
@@ -140,37 +148,56 @@ class FinanceController extends Controller
                 $publisher = PublisherAccount::lockForUpdate()->findOrFail($publisherId);
                 $payout = Payout::lockForUpdate()->findOrFail($id);
                 abort_unless($user && ! $user->trashed() && $user->status === 'active' && (! $publisher->paused_at || $input['action'] === 'cancelled'), 409, 'This publisher is suspended, deleted, or paused. Payment actions are blocked.');
-                abort_unless((int) $payout->version === (int) $input['version'], 409, 'This payout changed. Refresh before recording an outcome.');
+                abort_unless(hash_equals($payout->revision(), $input['revision']), 409, 'This payout changed. Refresh before recording an outcome.');
                 $action = $input['action'];
                 abort_unless($payout->status === ($action === 'retry' ? 'failed' : 'pending'), 409, 'This action is not available for the current payout status.');
                 $from = $payout->status;
-                if ($action === 'retry') {
+                $previousDestination = $payout->destination_encrypted;
+                if ($action === 'rebind') {
+                    $method = $publisher->payoutMethod()->first();
+                    abort_unless($method && $method->status === 'active', 409, 'The publisher needs an active payout method.');
+                    $methods->attachCurrent($payout, $publisher);
+                } elseif ($action === 'retry') {
+                    $method = $publisher->payoutMethod()->first();
+                    abort_unless($method && $method->status === 'active', 409, 'The publisher needs an active payout method before retrying.');
                     $available = $balances->rawAvailableMicros($publisher);
                     abort_if($available < $payout->amount_micros || $available < 0, 409, 'Insufficient released funds to reserve this payout. Refresh balances.');
                     abort_if($payout->amount_micros < (int) config('publisher.minimum_payout_micros', 50000000), 409, 'This payout is below the current minimum payout threshold.');
-                    $payout->update(['status' => 'pending', 'reason' => null, 'version' => $payout->version + 1]);
-                    $reservations->reserve($payout, $publisher);
+                    $payout->update(['status' => 'pending', 'reason' => null]);
+                    if (! $methods->isCurrent($payout)) {
+                        $methods->attachCurrent($payout, $publisher);
+                    }
+                } elseif ($action === 'invalid_destination') {
+                    abort_unless($methods->isCurrent($payout), 409, 'The destination changed. Refresh before invalidating it.');
+                    $method = $publisher->payoutMethod()->lockForUpdate()->firstOrFail();
+                    $method->update(['status' => 'invalid', 'review_note' => trim($input['reason'])]);
+                    $methods->event($method, $actor->id, 'invalidated', trim($input['reason']));
+                    $payout->update(['status' => 'failed', 'reason' => trim($input['reason']), 'internal_note' => $input['internal_note'] ?? null]);
                 } elseif ($action === 'paid') {
+                    abort_unless($methods->isCurrent($payout), 409, 'The payout destination needs verification or updating.');
                     $paidAt = CarbonImmutable::parse($input['paid_at'], 'UTC');
                     if ($paidAt->lt($payout->created_at)) {
                         throw ValidationException::withMessages(['paid_at' => 'Payment date cannot be before this payout was created.']);
                     }
-                    $duplicate = Payout::where('payment_method', $input['payment_method'])->where('external_reference', trim($input['external_reference']))->whereKeyNot($id)->exists();
+                    $duplicate = Payout::where('external_reference', trim($input['external_reference']))->whereKeyNot($id)->exists();
                     if ($duplicate) {
                         throw ValidationException::withMessages(['external_reference' => 'This payment reference is already recorded.']);
                     }
-                    $payout->update(['status' => 'paid', 'payment_method' => $input['payment_method'], 'external_reference' => trim($input['external_reference']), 'paid_at' => $paidAt, 'internal_note' => $input['internal_note'] ?? null, 'reason' => null, 'version' => $payout->version + 1]);
+                    $payout->update(['status' => 'paid', 'external_reference' => trim($input['external_reference']), 'paid_at' => $paidAt, 'internal_note' => $input['internal_note'] ?? null, 'reason' => null]);
                 } else {
-                    $payout->update(['status' => $action, 'reason' => trim($input['reason']), 'internal_note' => $input['internal_note'] ?? null, 'version' => $payout->version + 1]);
+                    $payout->update(['status' => $action, 'reason' => trim($input['reason']), 'internal_note' => $input['internal_note'] ?? null]);
                 }
                 PayoutEvent::create(['payout_id' => $payout->id, 'actor_id' => $actor->id, 'actor_name' => $actor->name, 'action' => $action,
-                    'details' => ['from' => $from, 'to' => $payout->status, 'amount_micros' => (int) $payout->amount_micros, 'reason' => $payout->reason, 'payment_method' => $payout->payment_method, 'external_reference' => $payout->external_reference, 'paid_at' => $payout->paid_at?->toISOString(), 'internal_note' => $payout->internal_note]]);
+                    'details' => ['from' => $from, 'to' => $payout->status, 'amount_micros' => (int) $payout->amount_micros, 'reason' => $payout->reason, 'payment_method' => $action === 'paid' ? ($payout->destination_encrypted['method'] ?? null) : null, 'external_reference' => $payout->external_reference, 'paid_at' => $payout->paid_at?->toISOString(), 'internal_note' => $payout->internal_note,
+                        ...($action === 'rebind' ? ['previous_method' => $previousDestination['method'] ?? null, 'destination_method' => $payout->destination_encrypted['method'] ?? null] : [])]]);
             }, 3);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['external_reference' => 'This payment reference is already recorded.']);
         }
 
-        return response()->json(['data' => $this->finance->payoutDetails($this->finance->payoutQuery([])->findOrFail($id), $request->user()), 'message' => $input['action'] === 'retry' ? 'Payout reserved and returned to Pending.' : 'Payment outcome recorded.']);
+        return response()->json(['data' => $this->finance->payoutDetails($this->finance->payoutQuery([])->findOrFail($id), $request->user()), 'message' => match ($input['action']) {
+            'retry' => 'Payout reserved and returned to Pending.', 'rebind' => 'Verified destination attached.', default => 'Payment outcome recorded.',
+        }]);
     }
 
     public function options(Request $request): JsonResponse

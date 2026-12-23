@@ -226,7 +226,7 @@ function ActionDialog({ id, action, trust, close, saved }: {
         {preview && <dl className="space-y-2 rounded-md bg-muted/50 p-3 text-sm tabular-nums">
           {[
             ["Unpaid impressions", preview.impression_count.toLocaleString("en-US")],
-            ["Paid or partially paid, excluded", preview.paid_count.toLocaleString("en-US")],
+            ["Released earnings protected after payout", preview.paid_count.toLocaleString("en-US")],
             ["Advertisers affected", preview.advertiser_count.toLocaleString("en-US")],
             ["Advertiser refunds", exactUsd(preview.advertiser_refund_micros)],
             ["Publisher earnings removed", exactUsd(preview.publisher_deduction_micros)],

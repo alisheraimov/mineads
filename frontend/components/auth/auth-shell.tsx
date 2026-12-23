@@ -35,6 +35,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
         <div className="flex gap-6">
           <Link href="/terms">Terms of service</Link>
           <Link href="/privacy">Privacy policy</Link>
+          <Link href="/rules">Advertising rules</Link>
         </div>
       </footer>
     </main>

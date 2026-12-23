@@ -1,0 +1,13 @@
+.legal-copy { font-size: 1rem; line-height: 1.75; color: var(--foreground); }
+.legal-copy p, .legal-copy ul, .legal-copy ol, .legal-copy blockquote, .legal-copy .table-wrap { margin: 0 0 1.25rem; }
+.legal-copy h2 { margin: 2rem 0 .75rem; font-size: 1.4rem; font-weight: 600; line-height: 1.35; scroll-margin-top: 1.5rem; }
+.legal-copy ul, .legal-copy ol { padding-left: 1.5rem; }
+.legal-copy ul { list-style: disc; }
+.legal-copy ol { list-style: decimal; }
+.legal-copy li { padding-left: .25rem; margin-bottom: .5rem; }
+.legal-copy a { text-decoration: underline; text-underline-offset: 3px; }
+.legal-copy blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); }
+.legal-copy .table-wrap { overflow-x: auto; }
+.legal-copy table { width: 100%; border-collapse: collapse; font-size: .925rem; }
+.legal-copy th, .legal-copy td { border: 1px solid var(--border); padding: .75rem; text-align: left; vertical-align: top; }
+.legal-copy th { font-weight: 600; background: var(--muted); }

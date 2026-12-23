@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, BarChart3, Server, ShieldCheck } from "lucide-react";
 
 import { HomeHeader } from "@/components/account/home-header";
+import { SiteFooter } from "@/components/legal-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PrimaryButton } from "@/components/ui/primary-button";
@@ -66,6 +67,7 @@ export default function Home() {
           </div>
         </div>
       </section>
+      <SiteFooter />
     </main>
   );
 }

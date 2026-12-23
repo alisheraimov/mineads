@@ -82,6 +82,10 @@ export function RegisterForm() {
         </AuthSubmit>
       </AuthForm>
 
+      <p className="text-center text-xs leading-5 text-muted-foreground">
+        By creating an account, you agree to the <Link className="underline" href="/terms">Terms of Service</Link> and <Link className="underline" href="/rules">Advertising & Server Rules</Link>. Read our <Link className="underline" href="/privacy">Privacy Policy</Link>.
+      </p>
+
       <p className="text-center text-sm leading-5 text-muted-foreground">
         Already have an account?{" "}
         <Link className="font-medium text-foreground" href="/login">

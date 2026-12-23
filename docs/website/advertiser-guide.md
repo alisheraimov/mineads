@@ -13,4 +13,4 @@ Use VoxelAds to run text ads in chat on participating Minecraft servers.
 
 A campaign can deliver during its scheduled window when it is active, has an approved and unpaused creative, has eligible players on participating servers, and has sufficient budget and balance. If you see no impressions, start with those checks. You can pause a campaign from its details page.
 
-Use the campaign details to check validated impressions, spend, and clicks. Validated impressions drive charges. Clicks help you measure engagement with linked ads. In **Billing & funding**, check your available balance and monthly activity. Online funding is currently unavailable in the workspace.
+Use the campaign details to check validated impressions, spend, and clicks. Validated impressions drive charges. Clicks help you measure engagement with linked ads. In **Billing & funding**, follow the bank transfer instructions, include your payment reference, and submit the transfer amount, bank transaction reference and receipt for review. Approved payments credit the amount received.

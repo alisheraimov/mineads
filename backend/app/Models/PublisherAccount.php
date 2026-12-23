@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class PublisherAccount extends Model
 {
@@ -33,5 +34,10 @@ class PublisherAccount extends Model
     public function servers(): HasMany
     {
         return $this->hasMany(Server::class);
+    }
+
+    public function payoutMethod(): HasOne
+    {
+        return $this->hasOne(PublisherPayoutMethod::class);
     }
 }

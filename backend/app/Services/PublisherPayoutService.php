@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 
 class PublisherPayoutService
 {
-    public function __construct(private readonly PublisherBalanceService $balances, private readonly PayoutReservationService $reservations) {}
+    public function __construct(private readonly PublisherBalanceService $balances, private readonly PublisherPayoutMethodService $methods) {}
 
     /**
      * @return array{settled_entries: int, created_payouts: int}
@@ -92,12 +92,11 @@ class PublisherPayoutService
                 'publisher_account_id' => $publisher->id,
                 'status' => 'pending',
                 'amount_micros' => $available,
-                'provider' => 'manual',
                 'cycle_month' => $cycleMonth->toDateString(),
                 'period_start' => $cycleMonth->subMonth(),
                 'period_end' => $cycleMonth->subSecond(),
             ]);
-            $this->reservations->reserve($payout, $publisher);
+            $this->methods->attachIfMissing($payout, $publisher);
             PayoutEvent::query()->create([
                 'payout_id' => $payout->id, 'actor_name' => 'System', 'action' => 'created',
                 'details' => ['to' => 'pending', 'amount_micros' => $available],

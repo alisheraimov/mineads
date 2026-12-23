@@ -206,7 +206,7 @@ class AdminFinanceService
         if (! empty($input['search'])) {
             $s = trim($input['search']);
             $id = preg_replace('/^PAY-/i', '', $s);
-            $q->where(fn ($q) => $q->where('id', ctype_digit($id) ? (int) $id : -1)->orWhere('external_reference', $s)->orWhere('provider_payout_id', $s));
+            $q->where(fn ($q) => $q->where('id', ctype_digit($id) ? (int) $id : -1)->orWhere('external_reference', $s));
         }
 
         return $q;
@@ -219,8 +219,8 @@ class AdminFinanceService
 
         return ['id' => $payout->id, 'amount_micros' => (int) $payout->amount_micros, 'status' => $payout->status,
             'period_start' => $payout->period_start?->toISOString(), 'period_end' => $payout->period_end?->toISOString(),
-            'created_at' => $payout->created_at->toISOString(), 'paid_at' => $payout->paid_at?->toISOString(), 'version' => (int) ($payout->version ?? 1),
-            'provider' => $payout->provider, 'payment_method' => $payout->payment_method, 'external_reference' => $payout->external_reference ?? $payout->provider_payout_id,
+            'created_at' => $payout->created_at->toISOString(), 'paid_at' => $payout->paid_at?->toISOString(), 'revision' => $payout->revision(),
+            'payment_method' => $payout->status === 'paid' ? ($payout->destination_encrypted['method'] ?? null) : null, 'external_reference' => $payout->external_reference,
             'reason' => $payout->reason, 'internal_note' => $payout->internal_note,
             'publisher' => $u ? ['id' => $u->id, 'name' => $u->name, 'deleted' => $u->trashed(), 'status' => $u->trashed() ? 'deleted' : $u->status] : null];
     }
@@ -228,6 +228,11 @@ class AdminFinanceService
     public function payoutDetails(Payout $payout, User $viewer, int $page = 1): array
     {
         $row = $this->payoutRow($payout);
+        $methods = app(PublisherPayoutMethodService::class);
+        $currentMethod = $payout->publisherAccount?->payoutMethod()->first();
+        $row['destination_current'] = (bool) $methods->isCurrent($payout);
+        $row['can_bind_destination'] = $currentMethod?->status === 'active';
+        $row['destination_method'] = $row['destination_current'] ? $payout->destination_encrypted['method'] : null;
         $p = $payout->publisherAccount;
         $row['can_manage'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active' && ! $p?->paused_at;
         $row['can_cancel'] = $viewer->adminCan('admin.finance.manage') && ($row['publisher']['status'] ?? null) === 'active' && $payout->status === 'pending';
