@@ -34,6 +34,8 @@ Publishers must provide accurate beneficiary and payout details. Available metho
 
 We may reject or remove ads, pause delivery, or restrict a server or account for violations of these terms, suspected fraud, security issues, or legal requirements. You can contact support@voxelads.com to ask for a review of a decision or to request account closure.
 
+VoxelAds may suspend a publisher account or its servers when fraudulent activity is detected or reasonably suspected. We may withhold payouts during an investigation and reverse or void unpaid earnings, including pending and payable balances, attributable to confirmed fraudulent activity, subject to applicable law. Publishers may request a review by contacting support@voxelads.com.
+
 ## Updates and disputes
 
 We publish updated terms on this page with a new effective date and provide further notice when required. For general questions or disputes, contact support@voxelads.com. For information about personal data, see the [Privacy Policy](privacy.md).
