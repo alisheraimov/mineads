@@ -2,7 +2,7 @@
 
 Effective December 23, 2026
 
-Alisher Raimov, based at Sayram st, 5B, Mirzo Ulugbek district, Tashkent, Uzbekistan, operates VoxelAds, an advertising service for participating Minecraft servers. This policy covers the VoxelAds website, information sent by connected servers, and VoxelAds ad links. It applies to account holders and to players who may interact with the service without a VoxelAds account.
+VoxelAds is an advertising service for participating Minecraft servers operated from Uzbekistan. Contact us at support@voxelads.com. This policy covers the VoxelAds website, information sent by connected servers, and VoxelAds ad links. It applies to account holders and to players who may interact with the service without a VoxelAds account.
 
 ## Information we collect and why
 

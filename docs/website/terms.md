@@ -2,7 +2,7 @@
 
 Effective December 23, 2026
 
-These terms govern your use of VoxelAds, an advertising service operated by Alisher Raimov, an individual based at Sayram st, 5B, Mirzo Ulugbek district, Tashkent, Uzbekistan. Advertisers submit campaigns and ad creative. Publishers connect Minecraft servers and may earn money when their servers display ads that qualify for payment.
+These terms govern your use of VoxelAds, an advertising service operated from Uzbekistan. Advertisers submit campaigns and ad creative. Publishers connect Minecraft servers and may earn money when their servers display ads that qualify for payment. Contact VoxelAds at support@voxelads.com.
 
 VoxelAds is an independent service. It is not an official Minecraft product or service and is not approved by, associated with, or affiliated with Mojang or Microsoft.
 
